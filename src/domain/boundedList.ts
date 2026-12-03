@@ -1,59 +1,47 @@
-/**
- * Items retained up to a maximum, with how many more were offered. A bounded
- * list never drops an item without counting it, so a consumer can always say
- * that more exist and how many.
- */
 export interface BoundedList<T> {
   readonly items: readonly T[];
   readonly omitted: number;
 }
 
-/**
- * Retain the first `maximum` items and count the rest, adding to `omitted`
- * items an earlier bound already left out.
- */
-export const boundedList = <T>(
+/** `omitted` adds what an earlier bound already left out. */
+export function boundedList<T>(
   items: readonly T[],
   maximum: number,
   omitted = 0,
-): BoundedList<T> => ({
-  items: items.slice(0, maximum),
-  omitted: omitted + Math.max(0, items.length - maximum),
-});
+): BoundedList<T> {
+  const excess = Math.max(0, items.length - maximum);
+  return { items: items.slice(0, maximum), omitted: omitted + excess };
+}
 
-/** Collects items up to a maximum and counts each item offered past it. */
 export class BoundedListCollector<T> {
-  readonly #items: T[] = [];
+  readonly #kept: T[] = [];
   #omitted = 0;
 
   constructor(readonly maximum: number) {}
 
   push(item: T): void {
-    if (this.#items.length < this.maximum) this.#items.push(item);
-    else this.#omitted += 1;
+    if (this.#kept.length < this.maximum) this.#kept.push(item);
+    else this.#omitted++;
   }
 
-  /** Whether a retained item equals `item`; omitted items are not kept. */
+  /** Whether a kept item equals `item`; omitted items are unknown. */
   retains(item: T): boolean {
-    return this.#items.includes(item);
+    return this.#kept.includes(item);
   }
 
   toList(): BoundedList<T> {
-    return { items: [...this.#items], omitted: this.#omitted };
+    return { items: this.#kept.slice(), omitted: this.#omitted };
   }
 }
 
-/**
- * The retained items joined by `separator`, then "and N more" for the omitted
- * ones: `a; b; and 3 more`.
- */
-export const describeBoundedList = (
+/** The kept items, then `and N more` when any were omitted, all joined by `separator`. */
+export function describeBoundedList(
   list: BoundedList<string>,
   separator: string,
-): string => {
-  if (list.omitted === 0) return list.items.join(separator);
-  const rest = `and ${String(list.omitted)} more`;
-  return list.items.length === 0
-    ? rest
-    : `${list.items.join(separator)}${separator}${rest}`;
-};
+): string {
+  const parts =
+    list.omitted === 0
+      ? list.items
+      : [...list.items, `and ${String(list.omitted)} more`];
+  return parts.join(separator);
+}

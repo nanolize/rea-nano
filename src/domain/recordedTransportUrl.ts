@@ -1,168 +1,143 @@
-/** Raw coordinates are independent of WHATWG's normalized origin and pathname. */
+/** The recorded spelling's coordinates, not WHATWG's normalized ones. */
 export interface RecordedTransportUrl {
   readonly origin: string | null;
   readonly path: string | null;
-  /** WHATWG query spelling, retaining an explicit empty delimiter; selected only on request. */
+  /** WHATWG query spelling, `?` for an explicitly empty one; present only on request. */
   readonly query?: string;
+  /** The userinfo span in the value, or "ambiguous" when it has no safe raw span. */
   readonly credentials:
     | { readonly start: number; readonly end: number }
     | "ambiguous"
     | null;
 }
 
+const SPECIAL_SCHEMES = ["ftp:", "file:", "http:", "https:", "ws:", "wss:"];
+
+/** Index of the first of `characters` at or after `from`, or the length. */
+function firstOf(value: string, characters: string, from: number): number {
+  let index = from;
+  while (index < value.length && !characters.includes(value.charAt(index)))
+    index++;
+  return index;
+}
+
 /**
- * Interpret transport URL syntax once for credential exclusion and recorded-path
- * projection. Never use URL.pathname: it removes observed dot segments.
- * Noncanonical spellings may have parsed credentials but no safe raw span.
+ * Reads transport URL syntax for credential exclusion and recorded-path
+ * projection. The path is cut from the raw text, because `URL.pathname`
+ * removes observed dot segments.
  */
-export const parseRecordedTransportUrl = (
+export function parseRecordedTransportUrl(
   value: string,
   options: {
     readonly includeQuery?: boolean;
-    /** Recorded request context for credential interpretation, never projected identity. */
+    /** Request context that only helps recognize credentials; never projected. */
     readonly credentialBaseUrl?: string;
   } = {},
-): RecordedTransportUrl => {
-  const prefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(
-    value,
-  );
+): RecordedTransportUrl {
   const absolute = URL.parse(value);
-  const credentialBase =
-    options.credentialBaseUrl === undefined
-      ? null
-      : URL.parse(options.credentialBaseUrl);
-  if (credentialBase !== null) {
-    // Inherited request authentication is not part of a relative header's text.
-    credentialBase.username = "";
-    credentialBase.password = "";
+  // A reference is resolved only to recognize credentials, including
+  // WHATWG's backslash and control-character spellings.
+  let resolved = absolute ?? URL.parse(value, "https://rea.invalid");
+  if (options.credentialBaseUrl !== undefined) {
+    const base = URL.parse(options.credentialBaseUrl);
+    if (base !== null) {
+      // A relative value does not inherit the request's own credentials.
+      base.username = "";
+      base.password = "";
+      resolved = URL.parse(value, base);
+    }
   }
-  // Resolve references only to recognize credentials (including WHATWG's
-  // backslash/control-character spellings), never to supply a projected origin.
-  const parsed =
-    credentialBase === null
-      ? (absolute ?? URL.parse(value, "https://rea.invalid"))
-      : URL.parse(value, credentialBase);
   const hasCredentials =
-    parsed !== null && (parsed.username !== "" || parsed.password !== "");
+    resolved !== null && (resolved.username !== "" || resolved.password !== "");
+  const unspanned = hasCredentials ? "ambiguous" : null;
   const origin =
-    absolute !== null && absolute.origin !== "null" ? absolute.origin : null;
-  if (prefix === null)
-    return {
-      origin,
-      path: null,
-      credentials: hasCredentials ? "ambiguous" : null,
-    };
+    absolute === null || absolute.origin === "null" ? null : absolute.origin;
 
-  const authorityStart = prefix[0].length;
-  const protocol =
-    parsed?.protocol ?? `${prefix[1]?.toLowerCase() ?? "https"}:`;
-  const special = ["ftp:", "file:", "http:", "https:", "ws:", "wss:"].includes(
-    protocol,
-  );
-  let authorityEnd = authorityStart;
-  while (
-    authorityEnd < value.length &&
-    !"/?#".includes(value[authorityEnd]!) &&
-    !(special && value[authorityEnd] === "\\")
-  )
-    authorityEnd += 1;
+  const lead = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(value);
+  if (lead === null) return { origin, path: null, credentials: unspanned };
+  const authorityStart = lead[0].length;
+  const scheme = resolved?.protocol ?? `${lead[1]?.toLowerCase() ?? "https"}:`;
+  // WHATWG also ends a special scheme's authority at a backslash.
+  const special = SPECIAL_SCHEMES.includes(scheme);
+  const authorityEnd = firstOf(value, special ? "/?#\\" : "/?#", authorityStart);
   const authority = value.slice(authorityStart, authorityEnd);
-  const stableAuthority = authority.length > 0 && !/[\t\n\r]/u.test(authority);
-  const at = authority.lastIndexOf("@");
+  const stable = authority !== "" && !/[\t\n\r]/u.test(authority);
+  const userinfoLength = authority.lastIndexOf("@") + 1;
   const credentials =
-    !stableAuthority && hasCredentials
-      ? "ambiguous"
-      : at >= 0
-        ? { start: authorityStart, end: authorityStart + at + 1 }
-        : hasCredentials
-          ? "ambiguous"
-          : null;
-  // Only an explicit, unpadded scheme://authority has a recorded absolute path.
-  // Backslashes are authority/path separators for special schemes in WHATWG.
+    userinfoLength > 0 && (stable || !hasCredentials)
+      ? { start: authorityStart, end: authorityStart + userinfoLength }
+      : unspanned;
+  // Only an unpadded scheme://authority has a recorded absolute path.
   if (
     origin === null ||
+    absolute === null ||
+    !stable ||
     !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(value) ||
-    !stableAuthority ||
-    (special && value[authorityEnd] === "\\")
+    value[authorityEnd] === "\\"
   )
     return { origin, path: null, credentials };
-  const hash = value.indexOf("#", authorityEnd);
-  const question = value.indexOf("?", authorityEnd);
-  const hasQuery = question >= 0 && (hash < 0 || question < hash);
-  const query =
-    options.includeQuery === true
-      ? { query: absolute!.search || (hasQuery ? "?" : "") }
-      : {};
-  if (value[authorityEnd] !== "/")
-    return { origin, path: "/", credentials, ...query };
-  let pathEnd = authorityEnd;
-  while (pathEnd < value.length && !"?#".includes(value[pathEnd]!))
-    pathEnd += 1;
-  return {
-    origin,
-    path: value.slice(authorityEnd, pathEnd),
-    credentials,
-    ...query,
-  };
-};
+  const pathEnd = firstOf(value, "?#", authorityEnd);
+  const path =
+    value[authorityEnd] === "/" ? value.slice(authorityEnd, pathEnd) : "/";
+  if (options.includeQuery !== true) return { origin, path, credentials };
+  const query = absolute.search || (value[pathEnd] === "?" ? "?" : "");
+  return { origin, path, credentials, query };
+}
 
-/** WHATWG form decoding; native fallback preserves replacement behavior on malformed escapes/UTF-8. */
-const formComponent = (raw: string): string => {
+function formComponent(raw: string): string {
   if (!/[%+\uD800-\uDFFF]/u.test(raw)) return raw;
-  if (!/[\uD800-\uDFFF]/u.test(raw)) {
+  if (!/[\uD800-\uDFFF]/u.test(raw))
     try {
       return decodeURIComponent(raw.replaceAll("+", " "));
     } catch {
-      // Malformed escapes and UTF-8 use the native replacement semantics below.
+      // Malformed escapes take the replacement semantics below.
     }
-  }
   return new URLSearchParams(`value=${raw}`).get("value") ?? "";
-};
+}
 
-/** Separator coordinates shared by name projection and selected-value matching. */
+/** `[start, nameEnd, end]` of each nonempty `&`-separated field. */
 function* queryFields(
   query: string,
 ): IterableIterator<readonly [number, number, number]> {
+  // The next "=" at or after the current field; the length when none is left.
+  let equals = -1;
   let start = query.startsWith("?") ? 1 : 0;
-  let equals = query.indexOf("=", start);
   while (start < query.length) {
-    const separator = query.indexOf("&", start);
-    const end = separator < 0 ? query.length : separator;
-    if (end > start)
-      yield [start, equals >= start && equals < end ? equals : end, end];
+    const end = firstOf(query, "&", start);
+    if (equals < start) {
+      equals = query.indexOf("=", start);
+      if (equals < 0) equals = query.length;
+    }
+    if (end > start) yield [start, Math.min(equals, end), end];
     start = end + 1;
-    if (equals >= 0 && equals < start) equals = query.indexOf("=", start);
   }
 }
 
-/** Scan one field at a time; selection avoids decoding unrelated values. */
+/** Decoded `[name, value]` pairs in order; with `selected`, only for those names. */
 export function* iterateUrlQueryParameters(
   query: string,
   selected?: ReadonlyMap<string, unknown> | ReadonlySet<string>,
 ): IterableIterator<[string, string]> {
   for (const [start, nameEnd, end] of queryFields(query)) {
     const name = formComponent(query.slice(start, nameEnd));
-    if (selected === undefined || selected.has(name))
-      yield [
-        name,
-        formComponent(nameEnd < end ? query.slice(nameEnd + 1, end) : ""),
-      ];
+    if (selected !== undefined && !selected.has(name)) continue;
+    yield [name, formComponent(query.slice(nameEnd + 1, end))];
   }
 }
 
-/** A single-valued form query: identical decoded repeats agree; conflicting values remain unknown. */
-export const singleQueryValues = (
+/** One value per name; undefined when a repeated name decodes to different values. */
+export function singleQueryValues(
   query: string | undefined,
-): ReadonlyMap<string, string> | undefined => {
+): ReadonlyMap<string, string> | undefined {
   const values = new Map<string, string>();
   for (const [name, value] of iterateUrlQueryParameters(query ?? "")) {
-    if (values.has(name) && values.get(name) !== value) return undefined;
+    if (values.get(name) !== value && values.has(name)) return undefined;
     values.set(name, value);
   }
   return values;
-};
+}
 
-/** WHATWG form-query names, preserving order, repeats and empty names without decoding values. */
+/** Decoded names in order, repeats and empty names included; values stay undecoded. */
 export function* parseUrlQueryParameterNames(
   query: string,
 ): IterableIterator<string> {
@@ -170,51 +145,42 @@ export function* parseUrlQueryParameterNames(
     yield formComponent(query.slice(start, nameEnd));
 }
 
-/** Scan a raw path once, retaining only caller-selected coordinates. */
-export const recordedPathSegments = (
+/** The segments after the first "/" at the selected zero-based positions. */
+export function recordedPathSegments(
   path: string,
   indexes: Iterable<number>,
-): ReadonlyMap<number, string> => {
-  const needed = new Set<number>();
+): ReadonlyMap<number, string> {
+  const wanted = new Set<number>();
   for (const index of indexes)
-    if (Number.isSafeInteger(index) && index >= 0) needed.add(index);
-  const result = new Map<number, string>();
-  if (needed.size === 0) return result;
-  let start = path.indexOf("/");
-  if (start < 0) return result;
-  start += 1;
-  let index = 0;
-  while (needed.size > 0) {
-    const end = path.indexOf("/", start);
-    if (needed.delete(index))
-      result.set(index, path.slice(start, end < 0 ? path.length : end));
-    if (end < 0) break;
-    start = end + 1;
-    index += 1;
+    if (Number.isSafeInteger(index) && index >= 0) wanted.add(index);
+  const segments = new Map<number, string>();
+  let start = path.indexOf("/") + 1;
+  for (let index = 0; wanted.size > 0 && start > 0; index++) {
+    const slash = path.indexOf("/", start);
+    if (wanted.delete(index))
+      segments.set(index, path.slice(start, slash < 0 ? path.length : slash));
+    start = slash + 1;
   }
-  return result;
-};
+  return segments;
+}
 
-/** Exclude only transport userinfo while retaining the remaining recorded URL spelling. */
-export const redactRecordedTransportUrl = (
-  value: string | null,
-): {
+/** Removes only the userinfo; a URL whose userinfo has no safe span is dropped whole. */
+export function redactRecordedTransportUrl(value: string | null): {
   readonly url: string | null;
   readonly url_credentials_redacted: boolean;
-} => {
+} {
   if (value === null) return { url: null, url_credentials_redacted: false };
-  // Interpret leading padding for credentials while keeping it in the observation.
-  const candidate = value.trimStart();
-  const { credentials } = parseRecordedTransportUrl(candidate);
+  // Leading padding is skipped to find credentials but kept in the result.
+  const padding = value.length - value.trimStart().length;
+  const { credentials } = parseRecordedTransportUrl(value.slice(padding));
   if (credentials === null)
     return { url: value, url_credentials_redacted: false };
   if (credentials === "ambiguous")
     return { url: null, url_credentials_redacted: true };
-  const padding = value.length - candidate.length;
   return {
     url:
       value.slice(0, padding + credentials.start) +
       value.slice(padding + credentials.end),
     url_credentials_redacted: true,
   };
-};
+}

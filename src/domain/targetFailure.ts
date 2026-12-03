@@ -1,24 +1,3 @@
-/**
- * Why a target could not be read: one owned fact, raised once by the format
- * or filesystem owner that established it. Wrappers carry it unchanged.
- *
- * `failure_kind` is the primary machine identifier (RFC 9457's problem type).
- * The coarse `code`, its `category`, the `retry` hint, the recovery and the
- * `details` are all derived from the kind by {@link TARGET_FAILURE_PROJECTIONS}
- * and {@link targetFailureDetails}. See `docs/reference/target-failures.md`.
- *
- * The model describes the target. A caller's cancellation and an admission
- * limit describe the operation, so they keep their own error types
- * (`AnalysisCancelledError`, `AnalysisResourceConstraintError`).
- *
- * Identifiers are lower-case ASCII in American spelling.
- *
- * Areas migrate onto this model one at a time (#14239). The declarative
- * conformance registry under `tests/support/targetFailure/` lists every
- * migrated reader with a fixture per kind. When the last area has migrated,
- * a guard script rejects any other reason vocabulary.
- */
-
 /** Every kind, in the order the error reference lists them. */
 export const TARGET_FAILURE_KINDS = [
   "selection",
@@ -34,22 +13,16 @@ export const TARGET_FAILURE_KINDS = [
 ] as const;
 export type TargetFailureKind = (typeof TARGET_FAILURE_KINDS)[number];
 
-/** Facts every kind may carry. `detail` is for people; never parse it. */
 export interface TargetFailureFacts {
   /** The format whose owner established the failure, such as `elf`. */
   readonly format: string;
+  /** For people; never parsed. */
   readonly detail: string;
-  /** Byte offset of the structure that failed, when the owner knows it. */
   readonly offset?: number;
-  /** The structure or field that failed, when the owner names it. */
   readonly field?: string;
 }
 
-/**
- * Where a truncated structure stopped: the bytes the input holds from the
- * structure's start, and the bytes the structure declares. Only a reader that
- * measured the input's end reports it.
- */
+/** Bytes the input holds from a truncated structure's start, and bytes it declares. */
 export interface TruncatedExtent {
   readonly availableBytes: number;
   readonly requiredBytes: number;
@@ -61,63 +34,45 @@ export interface TargetFailureInput {
   readonly path: string;
 }
 
-/** One target failure. A variant adds only the facts its caller action needs. */
+// Distributes, so every kind stays its own union member for `TargetFailureOf`.
+// `undecodedContent`: the input holds the content in a form the decoder cannot read.
+// `inputs`: two or more inputs that each parse but disagree.
+// `transient`: the host errno was EAGAIN, EINTR or a timeout.
+type FactlessFailure<Kind extends TargetFailureKind> = Kind extends unknown
+  ? { readonly kind: Kind }
+  : never;
+
 export type TargetFailure = TargetFailureFacts &
   (
-    | { readonly kind: "selection" }
-    | { readonly kind: "unrecognized" }
-    | {
-        readonly kind: "unsupported";
-        /** The input holds the content, in a form this decoder cannot read. */
-        readonly undecodedContent: boolean;
-      }
-    | { readonly kind: "malformed" }
-    | {
-        readonly kind: "truncated";
-        /** The measured end and the length needed, when the owner measured them. */
-        readonly extent?: TruncatedExtent;
-      }
-    | { readonly kind: "integrity" }
+    | FactlessFailure<
+        | "selection"
+        | "unrecognized"
+        | "malformed"
+        | "integrity"
+        | "changed"
+        | "access"
+      >
+    | { readonly kind: "unsupported"; readonly undecodedContent: boolean }
+    | { readonly kind: "truncated"; readonly extent?: TruncatedExtent }
     | {
         readonly kind: "conflict";
-        /** Two or more inputs that each parse but disagree. None is blamed. */
         readonly inputs: readonly TargetFailureInput[];
       }
-    | { readonly kind: "changed" }
-    | { readonly kind: "access" }
-    | {
-        readonly kind: "io";
-        /**
-         * The host reported a transient condition (EAGAIN, EINTR, a timeout)
-         * rather than a persistent device error. Set from the owner's errno.
-         */
-        readonly transient: boolean;
-      }
+    | { readonly kind: "io"; readonly transient: boolean }
   );
 
-/** The variant of one kind. */
 export type TargetFailureOf<Kind extends TargetFailureKind> = Extract<
   TargetFailure,
   { readonly kind: Kind }
 >;
 
-/**
- * A format owner's refusal of the bytes it read: they break or end inside a
- * structure of the format, or use a form outside the owner's coverage.
- */
 export type FormatTargetFailure = TargetFailureOf<
   "malformed" | "truncated" | "unsupported"
 >;
 
-/**
- * When repeating the request can help, after gRPC's status semantics:
- * `none` (never, the target itself must change), `backoff` (the unchanged
- * request may succeed later), `after_change` (only once the caller changes
- * the request or a control).
- */
+/** `none`: the target must change; `backoff`: retry later; `after_change`: change the request. */
 export type TargetFailureRetry = "none" | "backoff" | "after_change";
 
-/** What a caller should do next. Each adapter renders it in its own words. */
 export type TargetFailureRecovery =
   | "fix_request"
   | "choose_another_tool"
@@ -129,11 +84,8 @@ export type TargetFailureRecovery =
   | "fix_permissions"
   | "check_host";
 
-/** The public projection of one kind. */
 export interface TargetFailureProjection {
-  /** A short summary of the kind that does not change per occurrence (RFC 9457 `title`). */
   readonly title: string;
-  /** A coarse class derived from the kind; `failure_kind` identifies the failure. */
   readonly code:
     | "invalid_request"
     | "unsupported_target"
@@ -148,16 +100,11 @@ export interface TargetFailureProjection {
     | "integrity_mismatch"
     | "unavailable"
     | "execution_failure";
-  /** The kind's retry hint; `io` refines it from its errno fact. */
+  /** `io` refines this from its `transient` fact. */
   readonly retry: TargetFailureRetry;
   readonly recovery: TargetFailureRecovery;
 }
 
-/**
- * The single projection table. No two codes cover unrelated caller actions:
- * the four target refusals share `unsupported_target` because each needs a
- * different target or tool, and their `failure_kind` says which.
- */
 export const TARGET_FAILURE_PROJECTIONS = {
   selection: {
     title: "Unselectable",
@@ -233,150 +180,113 @@ export const TARGET_FAILURE_PROJECTIONS = {
   Record<TargetFailureKind, TargetFailureProjection>
 >;
 
-/** Reports a case a switch did not handle; unreachable when the switch is total. */
-export const unhandledTargetFailureCase = (value: never): never => {
+export function unhandledTargetFailureCase(value: never): never {
   throw new TypeError(
     `Unhandled target failure case: ${JSON.stringify(value)}`,
   );
-};
+}
 
-/** The retry hint of one failure: its kind's, refined by an `io` errno fact. */
-export const targetFailureRetry = (
-  failure: TargetFailure,
-): TargetFailureRetry =>
-  failure.kind === "io" && failure.transient
-    ? "backoff"
-    : TARGET_FAILURE_PROJECTIONS[failure.kind].retry;
+export function targetFailureRetry(failure: TargetFailure): TargetFailureRetry {
+  if (failure.kind === "io" && failure.transient) return "backoff";
+  return TARGET_FAILURE_PROJECTIONS[failure.kind].retry;
+}
 
 type DetailValue =
   | string
   | number
   | readonly Readonly<Record<string, string>>[];
 
-/**
- * The machine-readable facts of a failure, in the public spelling. Every kind
- * reports `failure_kind` and `format`; a variant adds its own facts.
- */
-export const targetFailureDetails = (
+export function targetFailureDetails(
   failure: TargetFailure,
-): Readonly<Record<string, DetailValue>> => {
-  const common = {
+): Readonly<Record<string, DetailValue>> {
+  const details: Record<string, DetailValue> = {
     failure_kind: failure.kind,
     format: failure.format,
-    ...(failure.offset === undefined ? {} : { offset: failure.offset }),
-    ...(failure.field === undefined ? {} : { field: failure.field }),
   };
-  switch (failure.kind) {
-    case "truncated":
-      return {
-        ...common,
-        ...(failure.extent === undefined
-          ? {}
-          : {
-              available_bytes: failure.extent.availableBytes,
-              required_bytes: failure.extent.requiredBytes,
-            }),
-      };
-    case "conflict":
-      return {
-        ...common,
-        inputs: failure.inputs.map(({ field, path }) => ({ field, path })),
-      };
-    case "selection":
-    case "unrecognized":
-    case "unsupported":
-    case "malformed":
-    case "integrity":
-    case "changed":
-    case "access":
-    case "io":
-      return common;
-    default:
-      return unhandledTargetFailureCase(failure);
-  }
-};
+  if (failure.offset !== undefined) details["offset"] = failure.offset;
+  if (failure.field !== undefined) details["field"] = failure.field;
+  if (failure.kind === "truncated" && failure.extent !== undefined) {
+    details["available_bytes"] = failure.extent.availableBytes;
+    details["required_bytes"] = failure.extent.requiredBytes;
+  } else if (failure.kind === "conflict")
+    details["inputs"] = failure.inputs.map(({ field, path }) => ({
+      field,
+      path,
+    }));
+  else if (!TARGET_FAILURE_KINDS.includes(failure.kind))
+    return unhandledTargetFailureCase(failure as never);
+  return details;
+}
 
-/**
- * Operations and providers that read what the refusing operation could not.
- * The owner names them by contract operation and provider ID; each adapter
- * spells them its own way.
- */
+/** Operations and providers that read what the refusing operation could not. */
 export interface TargetFailureAlternatives {
   readonly operations?: readonly string[];
   readonly providers?: readonly string[];
 }
 
-/**
- * How one adapter names an operation and a provider in recovery text: MCP by
- * tool name and `open_binary` argument, the CLI by command and option.
- */
 export interface TargetFailureSpelling {
   readonly operation: (operation: string) => string;
   readonly provider: (providerId: string) => string;
 }
 
-/** The MCP spelling, which is also the adapter-independent one in Evidence. */
 export const MCP_TARGET_FAILURE_SPELLING: TargetFailureSpelling = {
   operation: (operation) => operation,
   provider: (providerId) => `open_binary with provider_id "${providerId}"`,
 };
 
-/** The facts a recovery is rendered from, in either adapter. */
 export interface TargetFailureRecoveryFacts {
   readonly operation: string;
   readonly kind: TargetFailureKind;
   readonly format: string;
   /** The conflicting inputs' request fields, in the adapter's spelling. */
   readonly inputFields?: readonly string[];
-  /** The owner's errno was transient (`retry: "backoff"` for `io`). */
   readonly transient?: boolean;
   readonly alternatives?: TargetFailureAlternatives;
 }
 
-const listed = (names: readonly string[]): string =>
-  names.length <= 1
+const anyOf = (names: readonly string[]): string =>
+  names.length < 2
     ? (names[0] ?? "")
     : `${names.slice(0, -1).join(", ")} or ${names.at(-1) ?? ""}`;
 
-/** The clause that names the alternatives, or a generic one without any. */
-const alternativeClause = (
-  alternatives: TargetFailureAlternatives | undefined,
+function alternativesSentence(
+  { operations = [], providers = [] }: TargetFailureAlternatives,
   spelling: TargetFailureSpelling,
-): string => {
-  const operations = (alternatives?.operations ?? []).map(spelling.operation);
-  const providers = (alternatives?.providers ?? []).map(spelling.provider);
-  if (operations.length > 0 && providers.length > 0)
-    return `Use ${listed(operations)} for this target, or reopen it with ${listed(providers)}`;
-  if (operations.length > 0) return `Use ${listed(operations)} for this target`;
-  if (providers.length > 0)
-    return `Reopen this target with ${listed(providers)}`;
-  return "Choose another operation or provider for this target";
-};
+): string {
+  const tools = anyOf(operations.map(spelling.operation));
+  const reopen = anyOf(providers.map(spelling.provider));
+  if (operations.length === 0)
+    return providers.length === 0
+      ? "Choose another operation or provider for this target"
+      : `Reopen this target with ${reopen}`;
+  return providers.length === 0
+    ? `Use ${tools} for this target`
+    : `Use ${tools} for this target, or reopen it with ${reopen}`;
+}
 
-/**
- * Render what a caller does next in one adapter's spelling. This is the only
- * place a target failure's recovery text is written; the CLI and MCP differ
- * only in `spelling`.
- */
-export const renderTargetFailureRecovery = (
+/** The only place recovery text is written; adapters differ in `spelling` alone. */
+export function renderTargetFailureRecovery(
   facts: TargetFailureRecoveryFacts,
   spelling: TargetFailureSpelling,
-): string => {
+): string {
   const operation = spelling.operation(facts.operation);
+  const { format } = facts;
   const { recovery } = TARGET_FAILURE_PROJECTIONS[facts.kind];
+  const alternatives = (): string =>
+    alternativesSentence(facts.alternatives ?? {}, spelling);
   switch (recovery) {
     case "fix_request":
       return "Correct the request so it names a valid target for this operation, then retry.";
     case "choose_another_tool":
-      return `The selected target's ${facts.format} form is outside what ${operation} reads. ${alternativeClause(facts.alternatives, spelling)}.`;
+      return `The selected target's ${format} form is outside what ${operation} reads. ${alternatives()}.`;
     case "choose_another_target":
-      return `The selected target's ${facts.format} bytes break that format's rules where ${operation} reads them. The request arguments are not at fault, so changing them will not help. ${alternativeClause(facts.alternatives, spelling)}, or select a well-formed copy.`;
+      return `The selected target's ${format} bytes break that format's rules where ${operation} reads them. The request arguments are not at fault, so changing them will not help. ${alternatives()}, or select a well-formed copy.`;
     case "reacquire_complete_file":
-      return `The selected target's ${facts.format} bytes end before a structure they declare. The request arguments are not at fault. Re-acquire the complete file and retry; do not pad or cut the bytes.`;
+      return `The selected target's ${format} bytes end before a structure they declare. The request arguments are not at fault. Re-acquire the complete file and retry; do not pad or cut the bytes.`;
     case "replace_or_record_integrity":
       return "The target's bytes contradict a checksum or digest they declare. Get a fresh copy, or rerun with integrity_policy=record-and-continue to keep the observed bytes as untrusted.";
     case "check_input_pairing":
-      return `The selected inputs (${facts.inputFields === undefined || facts.inputFields.length === 0 ? "all inputs" : facts.inputFields.join(", ")}) each parse but disagree, so neither is reported as damaged. Select inputs from the same build. If they are from the same build, either may be damaged or its layout may be outside coverage; each input can still be read on its own.`;
+      return `The selected inputs (${facts.inputFields?.length ? facts.inputFields.join(", ") : "all inputs"}) each parse but disagree, so neither is reported as damaged. Select inputs from the same build. If they are from the same build, either may be damaged or its layout may be outside coverage; each input can still be read on its own.`;
     case "retry_on_stable_copy":
       return "The target changed while it was read. Retry once it is stable, or copy it first.";
     case "fix_permissions":
@@ -388,25 +298,23 @@ export const renderTargetFailureRecovery = (
     default:
       return unhandledTargetFailureCase(recovery);
   }
-};
+}
 
-/** What a caller does next, for one failure of a known operation. */
-export const targetFailureRecovery = (
+export function targetFailureRecovery(
   operation: string,
   failure: TargetFailure,
   alternatives?: TargetFailureAlternatives,
   spelling: TargetFailureSpelling = MCP_TARGET_FAILURE_SPELLING,
-): string =>
-  renderTargetFailureRecovery(
-    {
-      operation,
-      kind: failure.kind,
-      format: failure.format,
-      ...(failure.kind === "conflict"
-        ? { inputFields: failure.inputs.map(({ field }) => field) }
-        : {}),
-      transient: failure.kind === "io" && failure.transient,
-      ...(alternatives === undefined ? {} : { alternatives }),
-    },
-    spelling,
-  );
+): string {
+  const facts: TargetFailureRecoveryFacts = {
+    operation,
+    kind: failure.kind,
+    format: failure.format,
+    transient: failure.kind === "io" && failure.transient,
+    ...(failure.kind === "conflict"
+      ? { inputFields: failure.inputs.map((input) => input.field) }
+      : {}),
+    ...(alternatives === undefined ? {} : { alternatives }),
+  };
+  return renderTargetFailureRecovery(facts, spelling);
+}

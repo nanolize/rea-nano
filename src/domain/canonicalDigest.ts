@@ -1,150 +1,132 @@
 import { createHash } from "node:crypto";
+
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Streaming SHA-256 over the canonical bytes used by stored REA evidence. */
-export const digestCanonicalValue = (
+const MESSAGES = {
+  nan: "NaN is not allowed",
+  infinity: "Infinity is not allowed",
+  circular: "Circular reference detected",
+};
+
+export class CanonicalDigestError extends Error {
+  readonly _tag = "CanonicalDigestError";
+
+  constructor(readonly code: "nan" | "infinity" | "circular") {
+    super(MESSAGES[code]);
+    this.name = "CanonicalDigestError";
+  }
+}
+
+/**
+ * Writes the canonical JSON text of `value` part by part: object keys in
+ * UTF-16 code unit order, `toJSON` honored, array holes left empty. False when
+ * the value has no JSON text (undefined, a function or a symbol at the root).
+ * The parts and their order are fixed: they decide where the digest cuts its
+ * hash updates.
+ */
+function writeCanonical(
   value: unknown,
-  context = "Comparison",
-): string => {
+  write: (part: string) => void,
+  path: Set<object>,
+): boolean {
   if (typeof value === "number" && !Number.isFinite(value))
     throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
-  if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
-    if (encoded === undefined)
-      throw new TypeError(`${context} could not canonicalize data`);
-    return sha256Hex(encoded);
+  if (typeof value !== "object" || value === null) {
+    const text: string | undefined = JSON.stringify(value);
+    if (text !== undefined) write(text);
+    return text !== undefined;
   }
-  const hash = createHash("sha256");
-  // Batch small emitted parts to cut hash.update crossings. A large part is
-  // hashed as is: appending it to the buffer would hold a second copy of it
-  // while the concatenation flattens. Flush cuts only at part boundaries, so
-  // the hashed byte stream is unchanged.
-  let buffered = "";
-  const flush = (): void => {
-    if (buffered.length === 0) return;
-    hash.update(buffered);
-    buffered = "";
+  if (path.has(value)) throw new CanonicalDigestError("circular");
+  path.add(value);
+  try {
+    if ("toJSON" in value && typeof value.toJSON === "function")
+      return writeCanonical(value.toJSON(), write, path);
+    if (Array.isArray(value)) {
+      const items: readonly unknown[] = value;
+      const count = items.length;
+      write("[");
+      for (let index = 0; index < count; index++) {
+        if (index > 0) write(",");
+        if (!(index in items)) continue;
+        const item = items[index];
+        writeCanonical(
+          item === undefined || typeof item === "symbol" ? null : item,
+          write,
+          path,
+        );
+      }
+      write("]");
+      return true;
+    }
+    const members = value as Readonly<Record<string, unknown>>;
+    let written = 0;
+    write("{");
+    for (const key of Object.keys(members).sort()) {
+      // Stored identities depend on these three reads: an accessor is asked
+      // once per test and the text is that of its third answer.
+      if (members[key] === undefined || typeof members[key] === "symbol")
+        continue;
+      const member = members[key];
+      if (written++ > 0) write(",");
+      write(JSON.stringify(key));
+      write(":");
+      if (!writeCanonical(member, write, path)) write("undefined");
+    }
+    write("}");
+    return true;
+  } finally {
+    path.delete(value);
+  }
+}
+
+/** SHA-256 of the canonical JSON text that identifies stored REA evidence. */
+export function digestCanonicalValue(
+  value: unknown,
+  context = "Comparison",
+): string {
+  const refuse = (): never => {
+    throw new TypeError(`${context} could not canonicalize data`);
   };
-  const emit = (part: string): void => {
+  if (typeof value !== "object" || value === null)
+    return sha256Hex(serializeCanonicalValue(value) ?? refuse());
+  const hash = createHash("sha256");
+  let batch = "";
+  const flush = (): void => {
+    if (batch === "") return;
+    hash.update(batch);
+    batch = "";
+  };
+  // Small parts are batched so the hash is not entered once per token; a large
+  // part is hashed as is, because joining it would hold a second copy of it.
+  const write = (part: string): void => {
     if (part.length >= 8192) {
       flush();
       hash.update(part);
-      return;
-    }
-    buffered += part;
-    if (buffered.length >= 8192) flush();
+    } else if ((batch += part).length >= 8192) flush();
   };
-  const encoded = emitCanonical(value, emit, new Set());
-  if (!encoded) throw new TypeError(`${context} could not canonicalize data`);
+  if (!writeCanonical(value, write, new Set())) refuse();
   flush();
   return hash.digest("hex");
-};
+}
 
-/** Preserve existing evidence identities, including escaped unpaired UTF-16. */
-export const serializeCanonicalValue = (value: unknown): string | undefined => {
+export function serializeCanonicalValue(value: unknown): string | undefined {
   let text = "";
-  const encoded = emitCanonical(
+  const written = writeCanonical(
     value,
     (part) => {
       text += part;
     },
     new Set(),
   );
-  return encoded ? text : undefined;
-};
+  return written ? text : undefined;
+}
 
-/** Serialize a required JSON value with the caller's diagnostic when no text can be produced. */
-export const canonicalJsonSerializer =
-  <Value = unknown>(failureMessage: string) =>
-  (value: Value): string => {
+export function canonicalJsonSerializer<Value = unknown>(
+  failureMessage: string,
+): (value: Value) => string {
+  return (value) => {
     const text = serializeCanonicalValue(value);
     if (text === undefined) throw new TypeError(failureMessage);
     return text;
   };
-
-type Emit = (part: string) => void;
-
-/** Canonical-JSON refusal. The code is the stable identity. */
-export class CanonicalDigestError extends Error {
-  readonly _tag = "CanonicalDigestError";
-
-  constructor(readonly code: "nan" | "infinity" | "circular") {
-    super(
-      {
-        nan: "NaN is not allowed",
-        infinity: "Infinity is not allowed",
-        circular: "Circular reference detected",
-      }[code],
-    );
-    this.name = "CanonicalDigestError";
-  }
 }
-
-const emitCanonical = (
-  value: unknown,
-  emit: Emit,
-  ancestors: Set<object>,
-): boolean => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
-  if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
-    if (encoded === undefined) return false;
-    emit(encoded);
-    return true;
-  }
-  if (ancestors.has(value)) throw new CanonicalDigestError("circular");
-  ancestors.add(value);
-  try {
-    if ("toJSON" in value && typeof value.toJSON === "function") {
-      const normalized: unknown = value.toJSON();
-      return emitCanonical(normalized, emit, ancestors);
-    }
-    if (Array.isArray(value)) {
-      emit("[");
-      const length = value.length;
-      for (let index = 0; index < length; index += 1) {
-        if (index > 0) emit(",");
-        // Preserve canonicalize's sparse-array and unsupported-value behavior.
-        if (!(index in value)) continue;
-        const item: unknown = value[index];
-        emitCanonical(
-          item === undefined || typeof item === "symbol" ? null : item,
-          emit,
-          ancestors,
-        );
-      }
-      emit("]");
-    } else {
-      emit("{");
-      let first = true;
-      const record = value as Readonly<Record<string, unknown>>;
-      const keys = Object.keys(record);
-      if (keys.length === 2) {
-        if (keys[0]! > keys[1]!) {
-          const firstKey = keys[0]!;
-          keys[0] = keys[1]!;
-          keys[1] = firstKey;
-        }
-      } else if (keys.length > 2) {
-        // Match canonicalize/RFC 8785, including supplementary-plane keys.
-        keys.sort();
-      }
-      for (let index = 0; index < keys.length; index += 1) {
-        const key = keys[index]!;
-        if (record[key] === undefined || typeof record[key] === "symbol")
-          continue;
-        const item: unknown = record[key];
-        if (!first) emit(",");
-        first = false;
-        emit(JSON.stringify(key));
-        emit(":");
-        if (!emitCanonical(item, emit, ancestors)) emit("undefined");
-      }
-      emit("}");
-    }
-    return true;
-  } finally {
-    ancestors.delete(value);
-  }
-};

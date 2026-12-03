@@ -2,56 +2,55 @@ import { z } from "zod";
 
 import { annotatePatternDeclaration } from "./schemaAnnotations.js";
 
-// Constraints Zod has no native check for. Each helper adds the runtime check
-// and the JSON Schema keyword that declares it in one place, so every JSON
-// Schema projection states exactly what parsing enforces.
+// Each helper adds a runtime check Zod lacks together with the JSON Schema
+// keyword that declares it, so projections state what parsing enforces.
 
 type Primitive = string | number | boolean;
 
-/** Reject repeated items; declared as `uniqueItems`. */
-export const distinctItems = <Schema extends z.ZodArray<z.ZodType<Primitive>>>(
-  schema: Schema,
-  message: string,
-): Schema =>
-  schema
-    .refine((items) => new Set(items).size === items.length, { message })
+/** Declared as `uniqueItems`. */
+export function distinctItems<
+  Schema extends z.ZodArray<z.ZodType<Primitive>>,
+>(schema: Schema, message: string): Schema {
+  return schema
+    .refine((items) => items.length === new Set(items).size, { message })
     .meta({ uniqueItems: true });
+}
 
-/** Reject these exact values; declared as `not: { enum }`. */
-export const excludedValues = <Schema extends z.ZodType<Primitive>>(
+/** Declared as `not: { enum }`. */
+export function excludedValues<Schema extends z.ZodType<Primitive>>(
   schema: Schema,
   values: readonly Primitive[],
   message: string,
-): Schema =>
-  schema
+): Schema {
+  return schema
     .refine((value) => !values.includes(value), { message })
     .meta({ not: { enum: [...values] } });
+}
 
 /**
- * Bound a string by Unicode code points, the unit JSON Schema `maxLength`
- * counts; Zod's `.max()` counts UTF-16 code units. Aborts on failure, so later
- * checks never see an oversized value.
+ * Bounds a string by code points, the unit JSON Schema `maxLength` counts
+ * (Zod's `.max()` counts UTF-16 units). Aborts, so later checks never see an
+ * oversized value.
  */
-export const maxCodePoints = (
+export function maxCodePoints(
   schema: z.ZodString,
   maximum: number,
   message: string,
-): z.ZodString =>
-  schema
-    .refine(
-      (value) => {
-        const characters = value[Symbol.iterator]();
-        for (let count = 0; count <= maximum; count += 1)
-          if (characters.next().done) return true;
-        return false;
-      },
-      { message, abort: true },
-    )
+): z.ZodString {
+  // Reads at most one code point past the maximum of an oversized string.
+  const fits = (value: string): boolean => {
+    const codePoints = value[Symbol.iterator]();
+    for (let allowed = maximum; allowed >= 0; allowed--)
+      if (codePoints.next().done) return true;
+    return false;
+  };
+  return schema
+    .refine(fits, { message, abort: true })
     .meta({ maxLength: maximum });
+}
 
-/** One property whose presence requires another. */
 export interface PresenceRule<Field extends string> {
-  /** The property that, when present, triggers the rule. */
+  /** The property that triggers the rule when present. */
   readonly when: Field;
   /** Trigger only when `when` holds exactly this value. */
   readonly equals?: Primitive;
@@ -65,147 +64,124 @@ export interface PresenceRule<Field extends string> {
 
 type Declaration = Record<string, unknown>;
 
-const declarePresence = (
+function presenceDeclaration(
   rules: readonly PresenceRule<string>[],
-): Declaration => {
+): Declaration {
   const dependentRequired: Record<string, string[]> = {};
   const conditionals: Declaration[] = [];
-  for (const rule of rules) {
-    if (rule.equals === undefined && rule.requiresValue === undefined) {
-      (dependentRequired[rule.when] ??= []).push(rule.requires);
+  for (const { when, equals, requires, requiresValue } of rules) {
+    if (equals === undefined && requiresValue === undefined) {
+      (dependentRequired[when] ??= []).push(requires);
       continue;
     }
-    conditionals.push({
-      if: {
-        ...(rule.equals === undefined
-          ? {}
-          : { properties: { [rule.when]: { const: rule.equals } } }),
-        required: [rule.when],
-      },
-      then: {
-        required: [rule.requires],
-        ...(rule.requiresValue === undefined
-          ? {}
-          : { properties: { [rule.requires]: { const: rule.requiresValue } } }),
-      },
-    });
+    // Key order is part of the advertised schema text.
+    const condition: Declaration =
+      equals === undefined ? {} : { properties: { [when]: { const: equals } } };
+    condition["required"] = [when];
+    const consequence: Declaration = { required: [requires] };
+    if (requiresValue !== undefined)
+      consequence["properties"] = { [requires]: { const: requiresValue } };
+    conditionals.push({ if: condition, then: consequence });
   }
+  const [only, ...others] = conditionals;
   return {
-    ...(Object.keys(dependentRequired).length === 0
-      ? {}
-      : { dependentRequired }),
-    ...(conditionals.length === 1
-      ? conditionals[0]
-      : conditionals.length > 1
-        ? { allOf: conditionals }
-        : {}),
+    ...(Object.keys(dependentRequired).length > 0 ? { dependentRequired } : {}),
+    ...(others.length > 0 ? { allOf: conditionals } : only),
   };
-};
+}
 
 /**
- * Require properties together; declared as `dependentRequired` and, for a
- * rule keyed on a value or requiring one, `if`/`then`. Issues follow the
+ * Requires properties together; declared as `dependentRequired`, or as
+ * `if`/`then` for a rule keyed on or requiring a value. Issues follow the
  * rule order.
  */
-export const requirePresence = <
+export function requirePresence<
   Schema extends z.ZodObject,
   Field extends keyof z.output<Schema> & string,
->(
-  schema: Schema,
-  rules: readonly PresenceRule<Field>[],
-): Schema =>
-  schema
+>(schema: Schema, rules: readonly PresenceRule<Field>[]): Schema {
+  return schema
     .superRefine((parsed, context) => {
       const value = parsed as Record<string, unknown>;
       for (const rule of rules) {
         const trigger = value[rule.when];
-        if (
-          trigger === undefined ||
-          (rule.equals !== undefined && trigger !== rule.equals) ||
-          (rule.requiresValue === undefined
-            ? value[rule.requires] !== undefined
-            : value[rule.requires] === rule.requiresValue)
-        )
-          continue;
-        context.addIssue({
-          code: "custom",
-          path: [rule.path ?? rule.when],
-          message: rule.message,
-        });
+        const required = value[rule.requires];
+        const applies =
+          trigger !== undefined &&
+          (rule.equals === undefined || trigger === rule.equals);
+        const satisfied =
+          rule.requiresValue === undefined
+            ? required !== undefined
+            : required === rule.requiresValue;
+        if (applies && !satisfied)
+          context.addIssue({
+            code: "custom",
+            path: [rule.path ?? rule.when],
+            message: rule.message,
+          });
       }
     })
-    .meta(declarePresence(rules));
+    .meta(presenceDeclaration(rules));
+}
 
-/** Patterns that declare a string predicate JSON Schema cannot state directly. */
 export interface PatternDeclaration {
   /** Patterns every accepted string matches. */
   readonly matches?: readonly RegExp[];
   /** Patterns no accepted string matches. */
   readonly excludes?: readonly RegExp[];
-  /**
-   * `exact` when the patterns accept exactly what `predicate` does; `wider`
-   * when `predicate` also rejects strings the patterns admit.
-   */
+  /** `exact`: the patterns accept what the predicate does; `wider`: they admit more. */
   readonly relation: "exact" | "wider";
 }
 
-/** A pattern JSON Schema states with the same meaning: no flag but `u`. */
-const declaredPattern = (expression: RegExp): string => {
-  if (expression.flags !== "" && expression.flags !== "u")
+/** The pattern source, which JSON Schema can only state for flags `u` or none. */
+function declaredPattern({ source, flags }: RegExp): string {
+  if (flags !== "" && flags !== "u")
     throw new TypeError(
-      `Pattern /${expression.source}/${expression.flags} has flags JSON Schema cannot declare`,
+      `Pattern /${source}/${flags} has flags JSON Schema cannot declare`,
     );
-  return expression.source;
-};
+  return source;
+}
 
-/**
- * Declare the pattern an argv token grammar accepts. The grammar's own check
- * still rejects every token the pattern excludes, so the advertisement states
- * the accepted set without adding a second runtime check.
- */
-export const declaredTokenPattern = <Schema extends z.ZodString>(
+/** Declares the pattern a token grammar accepts; adds no runtime check. */
+export function declaredTokenPattern<Schema extends z.ZodString>(
   schema: Schema,
   pattern: RegExp,
-): Schema => schema.meta({ pattern: declaredPattern(pattern) });
+): Schema {
+  return schema.meta({ pattern: declaredPattern(pattern) });
+}
 
-/**
- * Check `predicate` and declare it as an `allOf` of patterns built from the
- * same expressions, annotated with how the declaration relates to it.
- */
-export const declaredByPatterns = <Schema extends z.ZodString>(
+export function declaredByPatterns<Schema extends z.ZodString>(
   schema: Schema,
   predicate: (value: string) => boolean,
   declaration: PatternDeclaration,
   check: { readonly message: string; readonly abort?: boolean },
-): Schema => {
+): Schema {
+  const { matches = [], excludes = [], relation } = declaration;
   const allOf = [
-    ...(declaration.matches ?? []).map((expression) => ({
-      pattern: declaredPattern(expression),
-    })),
-    ...(declaration.excludes ?? []).map((expression) => ({
+    ...matches.map((expression) => ({ pattern: declaredPattern(expression) })),
+    ...excludes.map((expression) => ({
       not: { pattern: declaredPattern(expression) },
     })),
   ];
-  // An empty `allOf` is invalid JSON Schema and declares nothing.
+  // An empty `allOf` is invalid JSON Schema.
   if (allOf.length === 0)
     throw new TypeError("A pattern declaration needs at least one pattern");
   return annotatePatternDeclaration(
     schema.refine(predicate, check).meta({ allOf }) as Schema,
-    declaration.relation,
+    relation,
   );
-};
+}
 
 /**
- * Declare text as a JSON document, with the schema its decoded content
- * follows when one is known. JSON Schema's `content*` keywords annotate a
- * string rather than assert it, so the parse adds no check; the consumer that
- * decodes the text admits its content with the owning schema.
+ * Declares text as a JSON document, with the schema of its content when
+ * known. `content*` keywords annotate only, so parsing adds no check.
  */
-export const jsonDocumentText = <Schema extends z.ZodString>(
+export function jsonDocumentText<Schema extends z.ZodString>(
   schema: Schema,
   contentSchema?: Record<string, unknown>,
-): Schema =>
-  schema.meta({
-    contentMediaType: "application/json",
-    ...(contentSchema === undefined ? {} : { contentSchema }),
-  });
+): Schema {
+  return schema.meta(
+    contentSchema === undefined
+      ? { contentMediaType: "application/json" }
+      : { contentMediaType: "application/json", contentSchema },
+  );
+}

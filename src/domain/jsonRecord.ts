@@ -1,20 +1,18 @@
 import { z } from "zod";
 import { jsonObjectSchema, type JsonValue } from "./jsonValue.js";
 
-/** Own every JSON map key, then validate and retain each value's normalized facts. */
-export const jsonRecordSchema = <Value extends JsonValue>(
+export function jsonRecordSchema<Value extends JsonValue>(
   valueSchema: z.ZodType<Value>,
   keySchema: z.ZodString = z.string(),
-) => {
-  const projection = z.record(keySchema, valueSchema);
+) {
   const schema = jsonObjectSchema.transform(
     (value, context): Record<string, Value> => {
       const entries: [string, Value][] = [];
-      let invalid = false;
+      let valid = true;
       for (const [key, entry] of Object.entries(value)) {
         const parsedKey = keySchema.safeParse(key);
         if (!parsedKey.success) {
-          invalid = true;
+          valid = false;
           context.addIssue({
             code: "invalid_key",
             origin: "record",
@@ -23,26 +21,28 @@ export const jsonRecordSchema = <Value extends JsonValue>(
           });
           continue;
         }
-        const parsed = valueSchema.safeParse(entry);
-        if (parsed.success) entries.push([parsedKey.data, parsed.data]);
-        else {
-          invalid = true;
-          for (const issue of parsed.error.issues)
-            context.addIssue({ ...issue, path: [key, ...issue.path] });
+        const parsedEntry = valueSchema.safeParse(entry);
+        if (parsedEntry.success) {
+          entries.push([parsedKey.data, parsedEntry.data]);
+          continue;
         }
+        valid = false;
+        for (const issue of parsedEntry.error.issues)
+          context.addIssue({ ...issue, path: [key, ...issue.path] });
       }
-      return invalid ? z.NEVER : Object.fromEntries(entries);
+      return valid ? Object.fromEntries(entries) : z.NEVER;
     },
   );
-  // Zod clones reconstruct from the definition. Install projection in the
-  // constructor so descriptions, metadata and checks retain the same owner.
+  const advertised = z.record(keySchema, valueSchema);
+  // Zod rebuilds a clone from its definition alone, so the JSON Schema
+  // projection is installed by the constructor to survive `.describe()` etc.
   const JsonRecord = z.core.$constructor<typeof schema>(
     "JsonRecord",
     (instance, definition) => {
       z.ZodPipe.init(instance, definition);
       instance._zod.processJSONSchema = (context, json, params) =>
-        projection._zod.processJSONSchema!(context, json, params);
+        advertised._zod.processJSONSchema!(context, json, params);
     },
   );
   return new JsonRecord(schema._zod.def);
-};
+}

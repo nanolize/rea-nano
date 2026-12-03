@@ -1,21 +1,16 @@
-/**
- * A broken internal assumption: code reached a state its own earlier checks
- * rule out, such as a plan its preflight should have produced. This is a REA
- * defect, never evidence about the input, so parsers throw it instead of a
- * `ParseFailureError`, and no ParseFailure kind (malformed,
- * truncated, unsupported or limit) describes it.
- */
+/** A REA defect: a state its own earlier checks rule out, never a fact about the input. */
 export class InternalInvariantError extends Error {
   readonly _tag = "InternalInvariantError";
+  override name = "InternalInvariantError";
 
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
-    this.name = "InternalInvariantError";
   }
 }
 
-/** Report a broken internal assumption; `throw invariantViolation(...)`. */
-export const invariantViolation = (
+export function invariantViolation(
   message: string,
   options?: ErrorOptions,
-): InternalInvariantError => new InternalInvariantError(message, options);
+): InternalInvariantError {
+  return new InternalInvariantError(message, options);
+}

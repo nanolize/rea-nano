@@ -1,10 +1,11 @@
-/** A typed channel for expected success or failure. */
 export type Result<T, E> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: E };
 
-/** Construct a successful result. */
-export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
+export function ok<T>(value: T): Result<T, never> {
+  return { ok: true, value };
+}
 
-/** Construct a failed result. */
-export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
+export function err<E>(error: E): Result<never, E> {
+  return { ok: false, error };
+}

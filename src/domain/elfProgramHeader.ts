@@ -1,49 +1,34 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok } from "./result.js";
-import type { FileMapping, ZeroFillMapping } from "./virtualFileMapping.js";
 
-export const PT_INTERP = 3;
-
-export const elfProgramHeaderWidth = (bits: 32 | 64): 32 | 56 =>
-  bits === 64 ? 56 : 32;
-
-export type ElfProgramHeader = Extract<
-  ReturnType<typeof readElfProgramHeader>,
-  { readonly ok: true }
->["value"];
-
-/** Fixed ELF32/ELF64 program declarations; consumers own type, precision and mapping admission. */
+/** One ELF32 or ELF64 program header as declared; nothing is admitted. */
 export const readElfProgramHeader = (
   bytes: Uint8Array,
   bits: 32 | 64,
   littleEndian: boolean,
 ) => {
   const wide = bits === 64;
-  if (bytes.byteLength < elfProgramHeaderWidth(bits))
+  if (bytes.byteLength < (wide ? 56 : 32))
     return err({
       kind: "malformed" as const,
       message: "ELF program header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
+  const word = (offset32: number, offset64: number): bigint =>
+    reader.word(wide ? offset64 : offset32, bits);
   return ok({
     type: reader.u32(0),
     flags: reader.u32(wide ? 4 : 24),
-    offset: reader.word(wide ? 8 : 4, bits),
-    virtualAddress: reader.word(wide ? 16 : 8, bits),
-    physicalAddress: reader.word(wide ? 24 : 12, bits),
-    fileSize: reader.word(wide ? 32 : 16, bits),
-    memorySize: reader.word(wide ? 40 : 20, bits),
-    alignment: reader.word(wide ? 48 : 28, bits),
+    offset: word(4, 8),
+    virtualAddress: word(8, 16),
+    physicalAddress: word(12, 24),
+    fileSize: word(16, 32),
+    memorySize: word(20, 40),
+    alignment: word(28, 48),
   });
 };
 
-/** Admit PT_LOAD sizes once for consumers that read through load mappings. */
+/** Refuse a PT_LOAD whose file bytes exceed its memory or whose memory leaves the address space. */
 export const admitElfLoadSegment = (
   segment: {
     readonly virtualAddress: bigint;
@@ -59,35 +44,3 @@ export const admitElfLoadSegment = (
         message: "ELF load segment sizes or addresses are invalid",
       })
     : ok(null);
-
-export interface ElfLoadMappings {
-  readonly fileBacked: readonly FileMapping[];
-  readonly zeroFills: readonly ZeroFillMapping[];
-}
-
-/** Project an admitted PT_LOAD into its file-backed prefix and zero-filled tail. */
-export const elfLoadSpans = ({
-  virtualAddress,
-  offset,
-  fileSize,
-  memorySize,
-}: Pick<
-  ElfProgramHeader,
-  "virtualAddress" | "offset" | "fileSize" | "memorySize"
->): {
-  readonly fileBacked: FileMapping | undefined;
-  readonly zeroFill: ZeroFillMapping | undefined;
-} => ({
-  fileBacked:
-    fileSize === 0n
-      ? undefined
-      : {
-          address: virtualAddress,
-          offset: Number(offset),
-          size: Number(fileSize),
-        },
-  zeroFill:
-    memorySize > fileSize
-      ? { address: virtualAddress + fileSize, size: memorySize - fileSize }
-      : undefined,
-});

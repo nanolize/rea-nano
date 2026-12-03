@@ -2,80 +2,76 @@ import { isProxy } from "node:util/types";
 
 import type { JsonValue } from "./jsonValue.js";
 
-const immutableSnapshots = new WeakSet<object>();
-interface SnapshotEntry {
-  readonly value: unknown;
-  readonly exiting: boolean;
+/** Roots (and borrowed members) of snapshots this module finished sealing. */
+const sealed = new WeakSet<object>();
+
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null;
+
+/** A JSON scalar, or an object this module sealed; `Object.freeze` alone does not qualify. */
+export function isImmutableJsonSnapshot(value: unknown): value is JsonValue {
+  switch (typeof value) {
+    case "string":
+    case "boolean":
+      return true;
+    case "number":
+      return Number.isFinite(value);
+    case "object":
+      return value === null || sealed.has(value);
+    default:
+      return false;
+  }
 }
 
-/** Recognize an owned JSON snapshot sealed by this module, or an immutable scalar. */
-export const isImmutableJsonSnapshot = (value: unknown): value is JsonValue =>
-  value === null ||
-  typeof value === "string" ||
-  typeof value === "boolean" ||
-  (typeof value === "number" && Number.isFinite(value)) ||
-  (typeof value === "object" && immutableSnapshots.has(value));
-
-const isArrayIndex = (key: string, length: number): boolean => {
-  const index = Number(key);
-  return (
-    Number.isInteger(index) &&
-    index >= 0 &&
-    index < length &&
-    String(index) === key
-  );
-};
-
-/** Borrow one own member of a completed snapshot, carrying its sealing proof. */
-export const immutableJsonSnapshotMember = (
+/**
+ * One own JSON member of a sealed snapshot (an enumerable data property; for
+ * an array, an index), marked sealed itself so it can be borrowed on its own.
+ */
+export function immutableJsonSnapshotMember(
   snapshot: unknown,
   key: string,
-): JsonValue | undefined => {
-  if (
-    typeof snapshot !== "object" ||
-    snapshot === null ||
-    !immutableSnapshots.has(snapshot)
-  )
-    return undefined;
+): JsonValue | undefined {
+  if (!isObject(snapshot) || !sealed.has(snapshot)) return undefined;
   const descriptor = Object.getOwnPropertyDescriptor(snapshot, key);
-  if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
-    return undefined;
-  // Sealing visits only JSON members: enumerable object keys and array
-  // indices. Any other own property was never checked or frozen beneath it.
   if (
-    !descriptor.enumerable ||
-    (Array.isArray(snapshot) && !isArrayIndex(key, snapshot.length))
+    descriptor === undefined ||
+    !Object.hasOwn(descriptor, "value") ||
+    !descriptor.enumerable
   )
     return undefined;
-  // Completed sealing checked and froze every reachable member. Register only
-  // the selected child; do not traverse it again or add per-node weak entries.
+  if (Array.isArray(snapshot)) {
+    // Only the canonical spelling of an index in range names an array member.
+    const index = Number(key);
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= snapshot.length ||
+      String(index) !== key
+    )
+      return undefined;
+  }
   const member = descriptor.value as JsonValue;
-  if (typeof member === "object" && member !== null)
-    immutableSnapshots.add(member);
+  if (isObject(member)) sealed.add(member);
   return member;
-};
+}
 
-/** Match a completed snapshot to its parsed representation without recursion.
- * Parsed schemas may permit optional undefined members; only exact JSON matches borrow.
+/**
+ * Whether `parsed` is exactly the sealed `source`: the same own string-keyed
+ * data properties, enumerability, prototypes and sharing all the way down, so
+ * the source can stand in for it.
  */
-export const canBorrowParsedJsonSnapshot = <Parsed>(
+export function canBorrowParsedJsonSnapshot<Parsed>(
   source: unknown,
   parsed: Parsed,
-): source is Parsed => {
+): source is Parsed {
   if (!isImmutableJsonSnapshot(source)) return false;
   if (Object.is(source, parsed)) return true;
-  const pending: unknown[] = [source, parsed];
-  const compared = new Map<object, object>();
-  const sources = new Map<object, object>();
-  while (pending.length > 0) {
-    const right = pending.pop();
-    const left = pending.pop();
-    if (
-      typeof left !== "object" ||
-      left === null ||
-      typeof right !== "object" ||
-      right === null
-    ) {
+  const pairs: [unknown, unknown][] = [[source, parsed]];
+  const parsedOf = new Map<object, object>();
+  const claimed = new Set<object>();
+  for (let pair = pairs.pop(); pair !== undefined; pair = pairs.pop()) {
+    const [left, right] = pair;
+    if (!isObject(left) || !isObject(right)) {
       if (!Object.is(left, right)) return false;
       continue;
     }
@@ -84,237 +80,199 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
       Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)
     )
       return false;
-    const previous = compared.get(left);
-    if (previous !== undefined) {
-      if (previous !== right) return false;
+    const counterpart = parsedOf.get(left);
+    if (counterpart !== undefined) {
+      if (counterpart !== right) return false;
       continue;
     }
-    if (sources.has(right)) return false;
-    // Preserve sharing in both directions, including descendants of an
-    // identical subtree that may also appear in a separately parsed field.
-    compared.set(left, right);
-    sources.set(right, left);
+    // One parsed object may stand for one source object only.
+    if (claimed.has(right)) return false;
+    parsedOf.set(left, right);
+    claimed.add(right);
     const keys = Reflect.ownKeys(left);
     if (keys.length !== Reflect.ownKeys(right).length) return false;
     for (const key of keys) {
-      // A parser may drop hidden fields or normalize enumerability. Generic
-      // deep equality omits these differences and can borrow unparsed data.
       if (typeof key !== "string") return false;
-      const a = Object.getOwnPropertyDescriptor(left, key);
-      const b = Object.getOwnPropertyDescriptor(right, key);
+      const ours = Object.getOwnPropertyDescriptor(left, key);
+      const theirs = Object.getOwnPropertyDescriptor(right, key);
       if (
-        a === undefined ||
-        b === undefined ||
-        !Object.hasOwn(a, "value") ||
-        !Object.hasOwn(b, "value") ||
-        a.enumerable !== b.enumerable
+        ours === undefined ||
+        theirs === undefined ||
+        !Object.hasOwn(ours, "value") ||
+        !Object.hasOwn(theirs, "value") ||
+        ours.enumerable !== theirs.enumerable
       )
         return false;
-      pending.push(a.value as unknown, b.value as unknown);
+      pairs.push([ours.value, theirs.value]);
     }
   }
   return true;
-};
-
-/** Seal an already parsed, owned JSON snapshot for immutable zero-copy reuse. */
-export const freezeJsonSnapshot = <T extends JsonValue>(value: T): T => {
-  const pending: SnapshotEntry[] = [{ value, exiting: false }];
-  // These sets exist only during traversal, while the owned root already
-  // retains every child. Strong sets avoid per-node ephemeron GC work.
-  const visited = new Set<object>();
-  const ancestors = new Set<object>();
-  const objects: object[] = [];
-  while (pending.length > 0) {
-    const entry = pending.pop();
-    if (entry === undefined) break;
-    const item = entry.value;
-    if (entry.exiting && typeof item === "object" && item !== null) {
-      ancestors.delete(item);
-      visited.add(item);
-      objects.push(item);
-      continue;
-    }
-    if (isImmutableJsonSnapshot(item)) continue;
-    if (typeof item !== "object" || item === null)
-      throw new TypeError("Immutable JSON snapshots require JSON values");
-    if (ancestors.has(item))
-      throw new TypeError(
-        "Immutable JSON snapshots cannot contain circular references",
-      );
-    if (visited.has(item)) continue;
-    ancestors.add(item);
-    pending.push({ value: item, exiting: true });
-    pushSnapshotChildren(item, pending);
-  }
-  // Register only after every value is checked and every object is frozen.
-  // An arbitrary Object.freeze call cannot forge this snapshot identity.
-  for (const item of objects) Object.freeze(item);
-  // Register the requested root, rather than retaining weak entries for every
-  // nested object. Sealing an Evidence or bundle skips previously sealed roots.
-  if (typeof value === "object" && value !== null)
-    immutableSnapshots.add(value);
-  return value;
-};
-
-type OwnedTreeFrame =
-  | { readonly kind: "array"; readonly value: unknown[]; index: number }
-  | {
-      readonly kind: "object";
-      readonly value: object;
-      readonly keys: readonly string[];
-      index: number;
-    };
-
-/**
- * Seal a freshly parsed, exclusively owned JSON tree. Its parser has removed
- * aliases, accessors and hidden properties; existing sealed subtrees may be shared.
- * The only strong set is the active ancestry. Completed identities are
- * remembered weakly for this call, so a shared subtree is sealed once
- * without retaining every finished row.
- * Unlike general graph sealing, failure can leave this provisional tree frozen.
- */
-export const freezeOwnedJsonTreeSnapshot = <T extends JsonValue>(
-  value: T,
-): T => {
-  const frames: OwnedTreeFrame[] = [];
-  const ancestors = new Set<object>();
-  const completed = new WeakSet<object>();
-  const enter = (item: unknown): void => {
-    if (isImmutableJsonSnapshot(item)) return;
-    if (typeof item === "object" && item !== null && completed.has(item))
-      return;
-    if (typeof item !== "object" || item === null)
-      throw new TypeError("Immutable JSON snapshots require JSON values");
-    if (isProxy(item))
-      throw new TypeError("Immutable JSON snapshots cannot contain proxies");
-    if (ancestors.has(item))
-      throw new TypeError(
-        "Immutable JSON snapshots cannot contain circular references",
-      );
-    const isArray = Array.isArray(item);
-    const prototype: unknown = Object.getPrototypeOf(item);
-    if (!isArray && prototype !== Object.prototype && prototype !== null)
-      throw new TypeError("Immutable JSON snapshots require ordinary objects");
-    ancestors.add(item);
-    if (isArray) frames.push({ kind: "array", value: item, index: 0 });
-    else
-      frames.push({
-        kind: "object",
-        value: item,
-        keys: Object.keys(item),
-        index: 0,
-      });
-  };
-  enter(value);
-  while (frames.length > 0) {
-    const frame = frames[frames.length - 1]!;
-    if (frame.kind === "array") {
-      if (frame.index < frame.value.length) {
-        const descriptor = Object.getOwnPropertyDescriptor(
-          frame.value,
-          frame.index,
-        );
-        if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
-          throw new TypeError("Owned JSON trees require dense data arrays");
-        frame.index += 1;
-        enter(descriptor.value);
-      } else {
-        Object.freeze(frame.value);
-        ancestors.delete(frame.value);
-        completed.add(frame.value);
-        frames.pop();
-      }
-    } else if (frame.index < frame.keys.length) {
-      const key = frame.keys[frame.index]!;
-      const descriptor = Object.getOwnPropertyDescriptor(frame.value, key);
-      if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
-        throw new TypeError(
-          "Immutable JSON snapshots cannot contain accessors",
-        );
-      frame.index += 1;
-      enter(descriptor.value);
-    } else {
-      Object.freeze(frame.value);
-      ancestors.delete(frame.value);
-      completed.add(frame.value);
-      frames.pop();
-    }
-  }
-  if (typeof value === "object" && value !== null)
-    immutableSnapshots.add(value);
-  return value;
-};
-
-/**
- * Seal exclusively owned JSON in bounded steps, authenticating only completion.
- * Abandonment or failure can leave the provisional input partly frozen.
- */
-export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
-  value: T,
-): Generator<void, T> {
-  const pending: SnapshotEntry[] = [{ value, exiting: false }];
-  const visited = new Set<object>();
-  const ancestors = new Set<object>();
-  let examined = 0;
-  try {
-    while (pending.length > 0) {
-      if (examined++ === 4096) {
-        examined = 0;
-        yield;
-      }
-      const entry = pending.pop();
-      if (entry === undefined) break;
-      const item = entry.value;
-      if (entry.exiting && typeof item === "object" && item !== null) {
-        ancestors.delete(item);
-        visited.add(item);
-        continue;
-      }
-      if (isImmutableJsonSnapshot(item)) continue;
-      if (typeof item !== "object" || item === null)
-        throw new TypeError("Immutable JSON snapshots require JSON values");
-      if (ancestors.has(item))
-        throw new TypeError(
-          "Immutable JSON snapshots cannot contain circular references",
-        );
-      if (visited.has(item)) continue;
-      ancestors.add(item);
-      pending.push({ value: item, exiting: true });
-      pushSnapshotChildren(item, pending);
-      // Lock every inspected edge before the scheduler can release control.
-      Object.freeze(item);
-    }
-    if (typeof value === "object" && value !== null)
-      immutableSnapshots.add(value);
-    return value;
-  } finally {
-    pending.length = 0;
-    visited.clear();
-    ancestors.clear();
-  }
 }
 
-const pushSnapshotChildren = (item: object, pending: SnapshotEntry[]): void => {
+function requireOrdinaryPrototype(item: object): void {
+  const prototype: unknown = Object.getPrototypeOf(item);
+  if (prototype !== Object.prototype && prototype !== null)
+    throw new TypeError("Immutable JSON snapshots require ordinary objects");
+}
+
+/** Every own string-keyed value of a JSON container, hidden properties included. */
+function ownValues(item: object): unknown[] {
   if (isProxy(item))
     throw new TypeError("Immutable JSON snapshots cannot contain proxies");
-  const prototype: unknown = Object.getPrototypeOf(item);
-  if (
-    !Array.isArray(item) &&
-    prototype !== Object.prototype &&
-    prototype !== null
-  )
-    throw new TypeError("Immutable JSON snapshots require ordinary objects");
-  if (Array.isArray(item))
-    for (let index = 0; index < item.length; index += 1)
+  if (!Array.isArray(item)) requireOrdinaryPrototype(item);
+  else
+    for (let index = 0; index < item.length; index++)
       if (!Object.hasOwn(item, index))
         throw new TypeError(
           "Immutable JSON snapshots cannot contain sparse arrays",
         );
-  for (const key of Object.getOwnPropertyNames(item)) {
-    const descriptor = Object.getOwnPropertyDescriptor(item, key);
+  return Object.getOwnPropertyNames(item).map((name): unknown => {
+    const descriptor = Object.getOwnPropertyDescriptor(item, name);
     if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
       throw new TypeError("Immutable JSON snapshots cannot contain accessors");
-    const child: unknown = descriptor.value;
-    pending.push({ value: child, exiting: false });
-  }
+    return descriptor.value;
+  });
+}
+
+/**
+ * Checks everything reachable from `root` depth first, taking the last
+ * property of each container first. The returned function makes up to
+ * `budget` visits (a value, or leaving a container) and says whether the walk
+ * is complete. `entered` runs once a container passed its own checks, `left`
+ * once everything below it did.
+ */
+function snapshotWalk(
+  root: unknown,
+  entered: (item: object) => void,
+  left: (item: object) => void,
+): (budget: number) => boolean {
+  const path = new Set<object>();
+  const finished = new Set<object>();
+  const open: { readonly item?: object; readonly pending: unknown[] }[] = [
+    { pending: [root] },
+  ];
+  return (budget) => {
+    for (let visits = 0; ; visits++) {
+      const container = open.at(-1);
+      if (container === undefined) return true;
+      if (container.pending.length === 0) {
+        if (container.item === undefined) return true;
+        if (visits === budget) return false;
+        open.pop();
+        path.delete(container.item);
+        finished.add(container.item);
+        left(container.item);
+        continue;
+      }
+      if (visits === budget) return false;
+      const item = container.pending.pop();
+      if (isImmutableJsonSnapshot(item)) continue;
+      if (!isObject(item))
+        throw new TypeError("Immutable JSON snapshots require JSON values");
+      if (path.has(item))
+        throw new TypeError(
+          "Immutable JSON snapshots cannot contain circular references",
+        );
+      if (finished.has(item)) continue;
+      path.add(item);
+      open.push({ item, pending: ownValues(item) });
+      entered(item);
+    }
+  };
+}
+
+const VISITS_PER_STEP = 4096;
+
+const markSealed = (value: unknown): void => {
+  if (isObject(value)) sealed.add(value);
 };
+
+const ignore = (): void => {};
+
+/**
+ * Seals a parsed JSON value the caller owns. Nothing is frozen unless the
+ * whole value passes, so a refused value is left as it was.
+ */
+export function freezeJsonSnapshot<T extends JsonValue>(value: T): T {
+  const containers: object[] = [];
+  snapshotWalk(value, ignore, (item) => containers.push(item))(Infinity);
+  for (const item of containers) Object.freeze(item);
+  markSealed(value);
+  return value;
+}
+
+/**
+ * Seals a freshly parsed tree in key order, freezing each container as it is
+ * left, so a refused tree can stay partly frozen. Shared subtrees are sealed
+ * once; containers already sealed are reused.
+ */
+export function freezeOwnedJsonTreeSnapshot<T extends JsonValue>(
+  value: T,
+): T {
+  const path = new Set<object>();
+  const finished = new WeakSet<object>();
+  const open: {
+    readonly item: object;
+    /** Absent for an array, whose members are its indices. */
+    readonly keys?: readonly string[];
+    next: number;
+  }[] = [];
+  const enter = (item: unknown): void => {
+    if (isImmutableJsonSnapshot(item)) return;
+    if (!isObject(item))
+      throw new TypeError("Immutable JSON snapshots require JSON values");
+    if (finished.has(item)) return;
+    if (isProxy(item))
+      throw new TypeError("Immutable JSON snapshots cannot contain proxies");
+    if (path.has(item))
+      throw new TypeError(
+        "Immutable JSON snapshots cannot contain circular references",
+      );
+    if (Array.isArray(item)) open.push({ item, next: 0 });
+    else {
+      requireOrdinaryPrototype(item);
+      open.push({ item, keys: Object.keys(item), next: 0 });
+    }
+    path.add(item);
+  };
+  enter(value);
+  for (let top = open.at(-1); top !== undefined; top = open.at(-1)) {
+    const { item, keys } = top;
+    const count = keys?.length ?? (item as readonly unknown[]).length;
+    if (top.next >= count) {
+      Object.freeze(item);
+      path.delete(item);
+      finished.add(item);
+      open.pop();
+      continue;
+    }
+    const key = keys === undefined ? top.next : keys[top.next]!;
+    const descriptor = Object.getOwnPropertyDescriptor(item, key);
+    if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+      throw new TypeError(
+        keys === undefined
+          ? "Owned JSON trees require dense data arrays"
+          : "Immutable JSON snapshots cannot contain accessors",
+      );
+    top.next++;
+    enter(descriptor.value);
+  }
+  markSealed(value);
+  return value;
+}
+
+/**
+ * Seals JSON the caller owns, yielding between bounded batches of visits.
+ * Each container is frozen as soon as it is checked, so an abandoned or
+ * refused value can stay partly frozen; only completion marks it sealed.
+ */
+export function* freezeOwnedJsonSnapshotSteps<T extends JsonValue>(
+  value: T,
+): Generator<void, T> {
+  const advance = snapshotWalk(value, (item) => Object.freeze(item), ignore);
+  // The visit that follows a pause belongs to the next batch as well.
+  for (let budget = VISITS_PER_STEP; !advance(budget); budget = VISITS_PER_STEP + 1)
+    yield;
+  markSealed(value);
+  return value;
+}

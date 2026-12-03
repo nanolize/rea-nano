@@ -1,14 +1,14 @@
 import { z } from "zod";
 
-/** Fixed tuples with explicit item and length constraints in JSON Schema. */
-export const fixedTupleSchema = <
+/**
+ * A tuple whose JSON Schema states its length. The union rest schema guides
+ * clients that read only `items`; the maximum length admits no rest element.
+ */
+export function fixedTupleSchema<
   const Items extends readonly [z.ZodType, ...z.ZodType[]],
->(
-  items: Items,
-): z.ZodTuple<Items, z.ZodUnion<Items>> =>
-  // Keep the positional schemas and lengths explicit. The union rest schema
-  // gives clients that only understand `items` useful element guidance; the
-  // exact maximum length means no rest element can be accepted.
-  z
+>(items: Items): z.ZodTuple<Items, z.ZodUnion<Items>> {
+  const length = items.length;
+  return z
     .tuple(items, z.union(items))
-    .check(z.minLength(items.length), z.maxLength(items.length));
+    .check(z.minLength(length), z.maxLength(length));
+}

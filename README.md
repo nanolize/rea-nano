@@ -1,7 +1,16 @@
+> [!IMPORTANT]
+> **This repository is a [*nanolized*](https://nanolize.github.io/nanolize-project-page/) rewrite of [`morluto/rea`](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74)** (`427c6601`).
+> **−96.9% source tokens** (selected core domain & kernel rewrite; `987,257 → 34,312` non-test source lines) · **72 core files rewritten** (`src/domain/`, `src/kernel/`) · **8 / 8 frozen behavior checks pass**
+>
+> 👉 **Read [`README_NANO.md`](README_NANO.md)** for full nanolization metrics, verification evidence, differences from upstream, and known gaps, or view the **[interactive verification demo](https://nanolize.github.io/nanolize-project-page/results/rea/)**.
+> The original upstream README is preserved below (with links to removed docs/assets pointed at commit `427c6601`).
+
+---
+
 <div align="center">
 
-**English** · [简体中文](docs/readme/README_zh.md) · [繁體中文](docs/readme/README_zh-TW.md) · [日本語](docs/readme/README_ja.md) · [한국어](docs/readme/README_ko.md) · [Türkçe](docs/readme/README_tr.md) · [Русский](docs/readme/README_ru.md) · [Tiếng Việt](docs/readme/README_vi.md) · [ไทย](docs/readme/README_th.md) · [Deutsch](docs/readme/README_de.md) · [Español](docs/readme/README_es.md) · [Français](docs/readme/README_fr.md) · [Українська](docs/readme/README_uk.md) · [Polski](docs/readme/README_pl.md) · [Português (Brasil)](docs/readme/README_pt-BR.md) · [العربية](docs/readme/README_ar.md) · [فارسی](docs/readme/README_fa.md) · [Bahasa Indonesia](docs/readme/README_id.md) · [Italiano](docs/readme/README_it.md)
-· [Ελληνικά](docs/readme/README_el.md) · [മലയാളം](docs/readme/README_ml.md) · [Roman Urdu](docs/readme/README_ur-Latn.md) · [Română](docs/readme/README_ro.md) · [Български](docs/readme/README_bg.md)
+**English** · [简体中文](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_zh.md) · [繁體中文](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_zh-TW.md) · [日本語](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ja.md) · [한국어](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ko.md) · [Türkçe](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_tr.md) · [Русский](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ru.md) · [Tiếng Việt](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_vi.md) · [ไทย](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_th.md) · [Deutsch](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_de.md) · [Español](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_es.md) · [Français](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_fr.md) · [Українська](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_uk.md) · [Polski](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_pl.md) · [Português (Brasil)](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_pt-BR.md) · [العربية](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ar.md) · [فارسی](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_fa.md) · [Bahasa Indonesia](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_id.md) · [Italiano](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_it.md)
+· [Ελληνικά](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_el.md) · [മലയാളം](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ml.md) · [Roman Urdu](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ur-Latn.md) · [Română](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_ro.md) · [Български](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/readme/README_bg.md)
 
 # REA: Reverse Engineer Anything
 
@@ -37,7 +46,7 @@
 
 <br />
 
-<img src="docs/assets/rea-hopper-analysis.png" alt="REA launching its analysis bridge inside Hopper while inspecting a native binary" width="1200" />
+<img src="https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/assets/rea-hopper-analysis.png" alt="REA launching its analysis bridge inside Hopper while inspecting a native binary" width="1200" />
 
 <br /><br />
 
@@ -45,7 +54,7 @@
 <tr>
 <td align="center" width="360">
   <a href="https://discord.gg/GkcryMnJDM">
-    <img src="docs/assets/discord.svg" height="42" alt="Discord" /><br />
+    <img src="https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/assets/discord.svg" height="42" alt="Discord" /><br />
     <strong>Join the Reverse Engineering Community</strong>
   </a><br />
   <sub>Discord · Q&amp;A · Show and Tell</sub>
@@ -72,7 +81,7 @@ instructions by operating system, agent, and analysis provider.
 
 ### Connect your agent (MCP)
 
-With [Node.js and npm](docs/reference/supported-targets.md) installed, run this from a trusted
+With [Node.js and npm](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/reference/supported-targets.md) installed, run this from a trusted
 directory outside the project you plan to analyze.
 
 ```bash
@@ -82,7 +91,7 @@ npx rea-agents setup
 Choose your agent, review and approve the setup plan, then restart your agent.
 Setup backs up existing configuration and adds REA's MCP connection and
 investigation skill. See the
-[installation guide](docs/getting-started/installation.md) for supported clients,
+[installation guide](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md) for supported clients,
 plugins, manual registration, and troubleshooting.
 
 Try asking your agent:
@@ -113,9 +122,9 @@ rea --help
 ```
 
 For native analysis, configure a provider first. The
-[CLI and Evidence guide](docs/getting-started/cli.md) covers provider selection,
+[CLI and Evidence guide](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/cli.md) covers provider selection,
 native commands, snapshots, and scripting. For Linux prerequisites, see the
-[installation guide](docs/getting-started/installation.md#linux-owned-process-prerequisite).
+[installation guide](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#linux-owned-process-prerequisite).
 
 ### Update REA
 
@@ -133,15 +142,15 @@ npx rea-agents@latest setup
 ```
 
 Review the setup changes and restart your agent. See
-[update and uninstall instructions](docs/getting-started/installation.md#diagnose-update-and-remove)
+[update and uninstall instructions](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#diagnose-update-and-remove)
 for package runner options and troubleshooting.
 
 ## Showcases
 
 <a href="https://rea.tools/showcase/">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/rea-showcases-dark.svg" />
-    <img alt="Illustrations of the DX-Ball sound-pan, Notion clipboard-bridge, and TH04 bullet-ring showcases" src="docs/assets/rea-showcases.svg" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/assets/rea-showcases-dark.svg" />
+    <img alt="Illustrations of the DX-Ball sound-pan, Notion clipboard-bridge, and TH04 bullet-ring showcases" src="https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/assets/rea-showcases.svg" />
   </picture>
 </a>
 
@@ -184,9 +193,9 @@ Your agent uses REA through MCP to inspect a target and trace the relevant code.
 It can use the evidence REA returns to ask follow-up questions, explain behavior,
 or build and test an implementation. The CLI uses the same workflows.
 
-![REA investigation flow: your agent asks about a local target, REA inspects and traces it using analysis tools, and the agent uses the returned code, references and unknowns to explain, implement and test.](website/public/assets/figures/rea-investigation-flow.svg)
+![REA investigation flow: your agent asks about a local target, REA inspects and traces it using analysis tools, and the agent uses the returned code, references and unknowns to explain, implement and test.](https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/website/public/assets/figures/rea-investigation-flow.svg)
 
-[Open the full-size figure](website/public/assets/figures/rea-investigation-flow.svg).
+[Open the full-size figure](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/website/public/assets/figures/rea-investigation-flow.svg).
 
 <a id="current-status"></a>
 
@@ -195,12 +204,12 @@ or build and test an implementation. The CLI uses the same workflows.
 REA covers native binaries, JavaScript and Electron apps, websites, .NET
 assemblies, Android apps, firmware, and recorded runtime and network activity.
 
-[Supported targets and requirements](docs/reference/supported-targets.md)
+[Supported targets and requirements](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/reference/supported-targets.md)
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
 For native decompilation, choose a provider that supports your target format
-and host OS. See [choosing a deep analysis provider](docs/reference/supported-targets.md#choosing-a-deep-analysis-provider).
+and host OS. See [choosing a deep analysis provider](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/reference/supported-targets.md#choosing-a-deep-analysis-provider).
 
 ## Build RL environments
 
@@ -214,8 +223,8 @@ so an agent can practice a task and check its result.
 <summary><strong>Which agents can use REA?</strong></summary>
 
 Any agent that supports local MCP servers. Setup configures the
-[supported agents](docs/getting-started/installation.md#supported-agents); other clients can use
-[manual MCP registration](docs/getting-started/installation.md#mcp-registry).
+[supported agents](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#supported-agents); other clients can use
+[manual MCP registration](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#mcp-registry).
 
 </details>
 
@@ -225,7 +234,7 @@ Any agent that supports local MCP servers. Setup configures the
 Deep native analysis uses Hopper, Ghidra, IDA or Kuna, depending on the target
 and operation. Static JavaScript and .NET inspection work without a native
 analysis engine. Setup can install Hopper after approval; Ghidra, IDA and Kuna
-use your existing installations. See [provider setup](docs/getting-started/installation.md#hopper)
+use your existing installations. See [provider setup](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#hopper)
 for the options and their supported targets.
 
 </details>
@@ -237,7 +246,7 @@ REA starts Hopper when an operation needs it. On macOS, a first-run dialog may
 ask you to choose demo mode or activate your license. Complete that prompt in the
 same user session before your first CLI/MCP operation or unattended job. Open
 Hopper manually if needed. See
-[Hopper startup and troubleshooting](docs/getting-started/installation.md#launcher-paths-and-troubleshooting).
+[Hopper startup and troubleshooting](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#launcher-paths-and-troubleshooting).
 
 </details>
 
@@ -246,7 +255,7 @@ Hopper manually if needed. See
 
 The skill supplies investigation instructions for your agent. Use `npx rea-agents setup`
 to register REA's MCP server and install the matching instructions, then restart
-your agent. See [skill-only installation](docs/getting-started/installation.md#skill-only-installation).
+your agent. See [skill-only installation](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#skill-only-installation).
 
 </details>
 
@@ -295,13 +304,13 @@ with your REA version, target type, steps to reproduce and error output.
 Start with the website's [worked guides](https://rea.tools/guides/).
 For exact options, prerequisites and result contracts:
 
-- [Installation and setup](docs/getting-started/installation.md): agent registration, provider configuration, updates and uninstall.
-- [Readiness and troubleshooting](docs/getting-started/installation.md#check-readiness-for-your-task): diagnose one agent or analysis engine.
-- [CLI and Evidence](docs/getting-started/cli.md): commands, provider selection, snapshots, import/export and exit statuses.
-- [MCP contracts](docs/reference/mcp-contracts.md) and [agent prompts](docs/getting-started/mcp-prompts.md): tool results, sessions and guided investigations.
-- [Tool catalog](docs/reference/mcp-contracts.md#generated-catalog): generated inventory of tools, providers and CLI commands.
+- [Installation and setup](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md): agent registration, provider configuration, updates and uninstall.
+- [Readiness and troubleshooting](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/installation.md#check-readiness-for-your-task): diagnose one agent or analysis engine.
+- [CLI and Evidence](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/cli.md): commands, provider selection, snapshots, import/export and exit statuses.
+- [MCP contracts](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/reference/mcp-contracts.md) and [agent prompts](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/getting-started/mcp-prompts.md): tool results, sessions and guided investigations.
+- [Tool catalog](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/reference/mcp-contracts.md#generated-catalog): generated inventory of tools, providers and CLI commands.
 
-Report vulnerabilities through [SECURITY.md](SECURITY.md).
+Report vulnerabilities through [SECURITY.md](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/SECURITY.md).
 
 ## Community & Support
 
@@ -316,7 +325,7 @@ Report vulnerabilities through [SECURITY.md](SECURITY.md).
 Thanks to everyone using REA, reporting bugs, requesting features, testing builds, and contributing fixes.
 
 <a href="https://rea.tools/contributors/">
-  <img src="website/public/contributors/avatars.png" alt="REA contributors" />
+  <img src="https://raw.githubusercontent.com/morluto/rea/427c66018e54012ab4d9705bdfaa3317ade48b74/website/public/contributors/avatars.png" alt="REA contributors" />
 </a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
@@ -333,12 +342,12 @@ We'd love your help with REA! [Open an issue](https://github.com/morluto/rea/iss
 report a bug or suggest a feature, or [send a pull request](https://github.com/morluto/rea/pulls)
 to improve the code or docs.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and checks. See the
-[testing guide](docs/development/testing.md) for verification lanes.
+See [CONTRIBUTING.md](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/CONTRIBUTING.md) for development setup and checks. See the
+[testing guide](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/docs/development/testing.md) for verification lanes.
 
 ## Disclaimer
 
-See [DISCLAIMER.md](DISCLAIMER.md) for responsible-use guidance.
+See [DISCLAIMER.md](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/DISCLAIMER.md) for responsible-use guidance.
 
 The project's position on illegal or unauthorized use covers all REA versions,
 distribution channels, and platforms; each copy retains its applicable licenses.
@@ -352,7 +361,7 @@ and analysis of software you own or are authorized to examine.
 
 REA-authored code is licensed under MIT. Third-party material retains its own
 licenses and copyright notices; see
-[Third-party notices](THIRD_PARTY_NOTICES.md) for the dependency inventory,
+[Third-party notices](https://github.com/morluto/rea/blob/427c66018e54012ab4d9705bdfaa3317ade48b74/THIRD_PARTY_NOTICES.md) for the dependency inventory,
 preserved license texts, and external-tool terms.
 
 **You must legally obtain and be authorized to use commercial tools**, including

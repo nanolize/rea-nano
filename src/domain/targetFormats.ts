@@ -1,71 +1,79 @@
-import {
-  ZIP_PACKAGE_FORMATS,
-  type ZipPackageFormat,
-} from "./zipPackageFormat.js";
+import { ZIP_PACKAGE_FORMATS } from "./zipPackageFormat.js";
 
-/** Canonical classification of resolved binary targets. */
+const ofKind = <Kind extends string, Format extends string>(
+  kind: Kind,
+  formats: readonly Format[],
+) =>
+  Object.fromEntries(formats.map((format) => [format, kind])) as {
+    readonly [Key in Format]: Kind;
+  };
+
+/** Every resolved target format with its kind; key order is the catalog order. */
 export const BINARY_TARGET_FORMAT_KINDS = {
-  "analysis-database": "database",
-  "mach-o": "executable",
-  "mach-o-universal": "executable",
-  elf: "executable",
-  pe: "executable",
-  "dos-mz": "executable",
-  "dos-com": "executable",
-  "raw-binary": "executable",
-  "gamecube-dol": "executable",
-  ...(Object.fromEntries(
-    ZIP_PACKAGE_FORMATS.map((format) => [format, "archive"]),
-  ) as Record<ZipPackageFormat, "archive">),
-  asar: "archive",
-  ines: "archive",
-  nds: "archive",
-  "godot-pck": "archive",
-  unityfs: "archive",
-  wxapkg: "archive",
-  tar: "archive",
-  dds: "archive",
-  glb: "archive",
-  ktx: "archive",
-  ktx2: "archive",
-  uimage: "archive",
-  nso: "archive",
-  nro: "archive",
-  "android-boot-image": "archive",
-  "android-ota-payload": "archive",
-  "android-vbmeta": "archive",
-  "android-sparse-image": "archive",
-  "ubi-image": "archive",
-  iso9660: "archive",
-  "qualcomm-mbn": "archive",
-  dmg: "archive",
-  pkg: "archive",
-  "intel-hex": "archive",
-  srec: "archive",
-  "esp-image": "archive",
-  uf2: "archive",
-  dfuse: "archive",
-  bflt: "archive",
-  "esp-flash-image": "archive",
-  fit: "archive",
-  "ntfs-mft": "archive",
-  plist: "artifact",
-  javascript: "artifact",
-  uefi: "artifact",
-  sqlite: "artifact",
-  "windows-shortcut": "artifact",
-  "python-pyc": "artifact",
-  devicetree: "artifact",
-  deb: "artifact",
-  "source-map": "artifact",
+  ...ofKind("database", ["analysis-database"]),
+  ...ofKind("executable", [
+    "mach-o",
+    "mach-o-universal",
+    "elf",
+    "pe",
+    "dos-mz",
+    "dos-com",
+    "raw-binary",
+    "gamecube-dol",
+  ]),
+  ...ofKind("archive", [
+    ...ZIP_PACKAGE_FORMATS,
+    "asar",
+    "ines",
+    "nds",
+    "godot-pck",
+    "unityfs",
+    "wxapkg",
+    "tar",
+    "dds",
+    "glb",
+    "ktx",
+    "ktx2",
+    "uimage",
+    "nso",
+    "nro",
+    "android-boot-image",
+    "android-ota-payload",
+    "android-vbmeta",
+    "android-sparse-image",
+    "ubi-image",
+    "iso9660",
+    "qualcomm-mbn",
+    "dmg",
+    "pkg",
+    "intel-hex",
+    "srec",
+    "esp-image",
+    "uf2",
+    "dfuse",
+    "bflt",
+    "esp-flash-image",
+    "fit",
+    "ntfs-mft",
+  ]),
+  ...ofKind("artifact", [
+    "plist",
+    "javascript",
+    "uefi",
+    "sqlite",
+    "windows-shortcut",
+    "python-pyc",
+    "devicetree",
+    "deb",
+    "source-map",
+  ]),
 } as const;
 
-export type TargetFormat = keyof typeof BINARY_TARGET_FORMAT_KINDS;
-type TargetKind = (typeof BINARY_TARGET_FORMAT_KINDS)[TargetFormat];
+type FormatKinds = typeof BINARY_TARGET_FORMAT_KINDS;
+export type TargetFormat = keyof FormatKinds;
+type TargetKind = FormatKinds[TargetFormat];
 export type TargetFormatsOfKind<Kind extends TargetKind> = {
-  [
-    Format in TargetFormat
-  ]: (typeof BINARY_TARGET_FORMAT_KINDS)[Format] extends Kind ? Format : never;
+  [Format in TargetFormat]: FormatKinds[Format] extends Kind ? Format : never;
 }[TargetFormat];
 
 export const BINARY_TARGET_FORMATS = Object.keys(
@@ -80,12 +88,10 @@ export const targetFormatsOfKind = <Kind extends TargetKind>(
       BINARY_TARGET_FORMAT_KINDS[format] === kind,
   );
 
-/** Formats for which the caller may select the interpretation explicitly. */
+/** Formats a caller may select explicitly. */
 export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
   "esp-flash-image",
 ] as const satisfies readonly TargetFormat[];
-
-export type TargetFormatHint = (typeof TARGET_FORMAT_HINTS)[number];

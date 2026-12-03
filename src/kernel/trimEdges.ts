@@ -1,34 +1,23 @@
-/**
- * Find the inner slice bounds after skipping leading and trailing runs matching
- * `predicate` in a single linear pass from each edge, avoiding quadratic `$`
- * regex backtracking on long interior runs.
- */
-export const edgeSpan = (
+type CharacterTest = (character: string) => boolean;
+
+export function edgeSpan(
   value: string,
-  predicate: (character: string) => boolean,
-): { readonly start: number; readonly end: number } => {
+  predicate: CharacterTest,
+): { readonly start: number; readonly end: number } {
   let start = 0;
   let end = value.length;
-  while (start < end && predicate(value[start]!)) start += 1;
-  while (end > start && predicate(value[end - 1]!)) end -= 1;
+  while (start < end && predicate(value.charAt(start))) start++;
+  while (end > start && predicate(value.charAt(end - 1))) end--;
   return { start, end };
-};
+}
 
-/** Remove a trailing run of characters matching `predicate` in one backward scan. */
-export const trimTrailing = (
-  value: string,
-  predicate: (character: string) => boolean,
-): string => {
+export function trimTrailing(value: string, predicate: CharacterTest): string {
   let end = value.length;
-  while (end > 0 && predicate(value[end - 1]!)) end -= 1;
-  return end === value.length ? value : value.slice(0, end);
-};
+  while (end > 0 && predicate(value.charAt(end - 1))) end--;
+  return value.slice(0, end);
+}
 
-/** Remove leading and trailing runs of characters matching `predicate` in linear time. */
-export const trimEdges = (
-  value: string,
-  predicate: (character: string) => boolean,
-): string => {
+export function trimEdges(value: string, predicate: CharacterTest): string {
   const { start, end } = edgeSpan(value, predicate);
-  return start === 0 && end === value.length ? value : value.slice(start, end);
-};
+  return value.slice(start, end);
+}

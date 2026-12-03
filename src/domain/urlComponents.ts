@@ -1,7 +1,7 @@
 /**
- * True when the URL spells a query or fragment, including an empty one.
- * `URL.search` and `URL.hash` are empty both when that component is absent
- * and when it is present but empty, so href is the spelling that keeps them apart.
+ * Whether the URL spells a query or fragment, an empty one included, which
+ * `search` and `hash` cannot tell from an absent one.
  */
-export const urlDeclaresQueryOrFragment = (url: URL): boolean =>
-  url.href.includes("?") || url.href.includes("#");
+export function urlDeclaresQueryOrFragment(url: URL): boolean {
+  return /[?#]/u.test(url.href);
+}

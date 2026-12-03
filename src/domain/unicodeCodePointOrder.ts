@@ -1,26 +1,24 @@
-/** Compare strings lexicographically by Unicode code point, independent of locale. */
-export const compareUnicodeCodePoints = (
-  left: string,
-  right: string,
-): number => {
-  let leftIndex = 0;
-  let rightIndex = 0;
-  while (leftIndex < left.length && rightIndex < right.length) {
-    const leftPoint = left.codePointAt(leftIndex) ?? 0;
-    const rightPoint = right.codePointAt(rightIndex) ?? 0;
-    const difference = leftPoint - rightPoint;
+/**
+ * Locale-independent order by Unicode code point: the difference of the first
+ * code points that differ, otherwise -1, 0 or 1 by which string ends first.
+ */
+export function compareUnicodeCodePoints(left: string, right: string): number {
+  // Equal code points take equal code units, so one index serves both strings.
+  let index = 0;
+  while (index < left.length && index < right.length) {
+    const leftPoint = left.codePointAt(index) ?? 0;
+    const difference = leftPoint - (right.codePointAt(index) ?? 0);
     if (difference !== 0) return difference;
-    leftIndex += leftPoint > 0xffff ? 2 : 1;
-    rightIndex += rightPoint > 0xffff ? 2 : 1;
+    index += leftPoint > 0xffff ? 2 : 1;
   }
-  if (leftIndex === left.length && rightIndex === right.length) return 0;
-  return leftIndex === left.length ? -1 : 1;
-};
+  if (index < right.length) return -1;
+  return index < left.length ? 1 : 0;
+}
 
 /**
- * JSON tuple key for deduplication/sorting. Unlike `\0`-joins, it preserves
- * boundaries when string components contain NUL. Callers must account for JSON
- * serialization semantics, such as undefined array elements becoming null.
+ * A JSON tuple key for deduplication and sorting; unlike a NUL join it keeps
+ * component boundaries. JSON rules apply: an undefined element becomes null.
  */
-export const compositeKey = (parts: readonly unknown[]): string =>
-  JSON.stringify(parts);
+export function compositeKey(parts: readonly unknown[]): string {
+  return JSON.stringify(parts);
+}

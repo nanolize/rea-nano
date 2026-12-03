@@ -4,25 +4,27 @@ import {
   BINARY_ARCHITECTURES,
   RAW_ONLY_ARCHITECTURES,
 } from "./binaryTargetTypes.js";
-
 import {
   BINARY_TARGET_FORMAT_KINDS,
   BINARY_TARGET_FORMATS,
   targetFormatsOfKind,
 } from "./targetFormats.js";
 
-// Keep the historical catalog order. Artifact targets, universal Mach-O and
-// Evidence-only values interrupt the resolved-target list at these positions.
-const nonArtifactTargetFormats = BINARY_TARGET_FORMATS.filter(
+const resolvedFormats = BINARY_TARGET_FORMATS.filter(
   (format) =>
     format !== "mach-o-universal" &&
     BINARY_TARGET_FORMAT_KINDS[format] !== "artifact",
 );
-const trailingArchiveIndex = nonArtifactTargetFormats.indexOf("intel-hex");
+const lateArchives = resolvedFormats.indexOf("intel-hex");
 
+/**
+ * The catalog keeps its historical order: artifact formats, universal Mach-O
+ * and the Evidence-only values sit between the resolved formats that precede
+ * intel-hex and the later ones.
+ */
 export const evidenceSubjectFormatSchema = z.enum([
   "hopper",
-  ...nonArtifactTargetFormats.slice(0, trailingArchiveIndex),
+  ...resolvedFormats.slice(0, lateArchives),
   ...targetFormatsOfKind("artifact"),
   "directory",
   "file",
@@ -35,29 +37,28 @@ export const evidenceSubjectFormatSchema = z.enum([
   "dotnet-bundle",
   "bun-standalone",
   "deno-standalone",
-  ...nonArtifactTargetFormats.slice(trailingArchiveIndex),
+  ...resolvedFormats.slice(lateArchives),
 ]);
 
-/** Format-owned architecture declarations shared by Evidence and persisted executions. */
-const detectedEvidenceSubjectDeclaration = {
-  format: evidenceSubjectFormatSchema.exclude(["raw-binary", "gamecube-dol"]),
-  architecture: z
-    .enum(BINARY_ARCHITECTURES)
-    .exclude([...RAW_ONLY_ARCHITECTURES])
-    .nullable(),
+const architecture = z.enum(BINARY_ARCHITECTURES);
+
+/** The architectures each format may declare; header detection never yields a raw-only family. */
+const declarations = {
+  detected: {
+    format: evidenceSubjectFormatSchema.exclude(["raw-binary", "gamecube-dol"]),
+    architecture: architecture.exclude([...RAW_ONLY_ARCHITECTURES]).nullable(),
+  },
+  raw: {
+    format: z.literal("raw-binary"),
+    architecture: architecture.nullable(),
+  },
+  gamecube: {
+    format: z.literal("gamecube-dol"),
+    architecture: z.literal("powerpc"),
+  },
 };
 
-const rawEvidenceSubjectDeclaration = {
-  format: z.literal("raw-binary"),
-  architecture: z.enum(BINARY_ARCHITECTURES).nullable(),
-};
-
-const gamecubeEvidenceSubjectDeclaration = {
-  format: z.literal("gamecube-dol"),
-  architecture: z.literal("powerpc"),
-};
-
-/** Add the complete format-owned declaration to a persistence envelope. */
+/** Add the format and architecture declaration to a persistence envelope. */
 export const withEvidenceSubjectDeclaration = <
   Shape extends z.ZodRawShape,
   Config extends z.core.$ZodObjectConfig,
@@ -65,7 +66,7 @@ export const withEvidenceSubjectDeclaration = <
   base: z.ZodObject<Shape, Config>,
 ) =>
   z.discriminatedUnion("format", [
-    base.extend(detectedEvidenceSubjectDeclaration),
-    base.extend(rawEvidenceSubjectDeclaration),
-    base.extend(gamecubeEvidenceSubjectDeclaration),
+    base.extend(declarations.detected),
+    base.extend(declarations.raw),
+    base.extend(declarations.gamecube),
   ]);

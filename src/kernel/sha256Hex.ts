@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto";
 
-/**
- * The lowercase hexadecimal SHA-256 digest of one in-memory value. A string is
- * hashed as UTF-8 unless `encoding` names another encoding. Incremental or
- * streamed hashing keeps its own `Hash`.
- */
-export const sha256Hex = (
+/** Lowercase hex SHA-256; a string is hashed as UTF-8 unless `encoding` is given. */
+export function sha256Hex(
   data: string | NodeJS.ArrayBufferView,
   encoding?: BufferEncoding,
-): string =>
-  (typeof data === "string" && encoding !== undefined
-    ? createHash("sha256").update(data, encoding)
-    : createHash("sha256").update(data)
-  ).digest("hex");
+): string {
+  const hash = createHash("sha256");
+  if (typeof data === "string" && encoding !== undefined)
+    hash.update(data, encoding);
+  else hash.update(data);
+  return hash.digest("hex");
+}

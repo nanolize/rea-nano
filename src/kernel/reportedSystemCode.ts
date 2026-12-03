@@ -1,15 +1,15 @@
-const readStringCode = (value: object): string | undefined => {
-  if (!("code" in value)) return undefined;
-  const code: unknown = value.code;
+function stringCode(value: object): string | undefined {
+  const code: unknown = "code" in value ? value.code : undefined;
   return typeof code === "string" ? code : undefined;
-};
+}
 
-/** Read the string code reported by a caught object, including a plain object. */
-export const reportedSystemCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" && cause !== null
-    ? readStringCode(cause)
+/** The string `code` of any caught object, plain objects included. */
+export function reportedSystemCode(cause: unknown): string | undefined {
+  return typeof cause === "object" && cause !== null
+    ? stringCode(cause)
     : undefined;
+}
 
-/** Read a system code only when the caller caught an Error. */
-export const systemCodeFromError = (cause: unknown): string | undefined =>
-  cause instanceof Error ? readStringCode(cause) : undefined;
+export function systemCodeFromError(cause: unknown): string | undefined {
+  return cause instanceof Error ? stringCode(cause) : undefined;
+}

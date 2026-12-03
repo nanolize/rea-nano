@@ -4,65 +4,46 @@ import { z } from "zod";
 import { rejectUnpairedSurrogates } from "./stringPatterns.js";
 
 /**
- * Reject OS-invalid NUL bytes in a local filesystem name. This is not a path
- * shape check: an empty or relative value is admitted here and narrowed by the
- * callers that need a nonempty or absolute path.
- *
- * The pattern spells NUL as `\x00` rather than `\u0000`. Both accept exactly the
- * same strings. The hex form also avoids the short `\0` spelling rejected by
- * strict schema consumers. A client can reject its entire tool request when
- * one advertised pattern cannot compile. See `offsetDateTimeSchema` for the
- * same hex-escape convention.
+ * A string without NUL; empty and relative values pass. NUL is spelled `\x00`
+ * because strict schema consumers reject the advertised `\0` and `\u0000`.
  */
 export const nulFreeStringSchema = z
   .string()
   .regex(/^[^\x00]*$/u, "Local filesystem paths cannot contain NUL");
 
-/**
- * A selected local filesystem path: nonempty, NUL-free, and representable
- * without replacement. The well-formed Unicode rule is enforced but not
- * advertised; see `rejectUnpairedSurrogates`.
- */
+/** Nonempty, NUL-free and well-formed Unicode (the last enforced, not advertised). */
 export const localPathStringSchema = rejectUnpairedSurrogates(
   nulFreeStringSchema.min(1),
   "Local filesystem paths must contain well-formed Unicode",
 );
 
 /**
- * A Windows absolute path: rooted, UNC, or drive-qualified. The classes spell
- * backslash and slash as `\x5C` and `\x2F` because `v` mode rejects an
- * unescaped `/` inside a class. This also admits every POSIX absolute path,
- * so it is a portable envelope for catalogs built once and shipped to any host.
+ * Rooted, UNC or drive-qualified. It also admits every POSIX absolute path,
+ * so it is the host-independent pattern to advertise. `\x5C` and `\x2F` are
+ * backslash and slash, which `v` mode rejects unescaped in a class.
  */
 export const windowsAbsolutePathPattern =
   /^(?:[\x5C\x2F]|[A-Za-z]:[\x5C\x2F])/u;
 
-/**
- * A caller-selected path that is absolute on the host running REA.
- * Advertise the host-independent envelope: choosing a regex on the build host
- * bakes that host's rules into the recorded CLI/MCP catalogs. Runtime admission
- * still uses the executing host's path rules, without serializing that choice.
- */
+const NOT_ABSOLUTE = "must be an absolute local filesystem path";
+
+/** Advertises the portable pattern; the running host's own rule is checked on top. */
 export const absoluteLocalPathStringSchema = localPathStringSchema
-  .regex(windowsAbsolutePathPattern, {
-    message: "must be an absolute local filesystem path",
-    abort: true,
-  })
+  .regex(windowsAbsolutePathPattern, { message: NOT_ABSOLUTE, abort: true })
   .superRefine((value, context) => {
-    if (!isAbsolute(value))
-      context.addIssue({
-        code: "invalid_format",
-        format: "regex",
-        message: "must be an absolute local filesystem path",
-        input: value,
-      });
+    if (isAbsolute(value)) return;
+    context.addIssue({
+      code: "invalid_format",
+      format: "regex",
+      message: NOT_ABSOLUTE,
+      input: value,
+    });
   });
 
-/** Test lexical containment on the host platform; callers must resolve symlinks first. */
-export const isPathWithinRoot = (root: string, path: string): boolean => {
-  const value = relative(root, path);
-  return (
-    value === "" ||
-    (value !== ".." && !value.startsWith(`..${sep}`) && !isAbsolute(value))
-  );
-};
+/** Lexical containment on the host platform; symlinks must already be resolved. */
+export function isPathWithinRoot(root: string, path: string): boolean {
+  const fromRoot = relative(root, path);
+  if (fromRoot === "") return true;
+  const leavesRoot = fromRoot === ".." || fromRoot.startsWith(`..${sep}`);
+  return !leavesRoot && !isAbsolute(fromRoot);
+}

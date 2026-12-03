@@ -1,37 +1,28 @@
-import {
-  admitEvidenceRecordFormat,
-  EVIDENCE_FORMAT_REVISION,
-  evidenceFormatSchema,
-} from "./evidenceFormat.js";
-import { isDeepStrictEqual } from "node:util";
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-
-import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
-
-import { digestCanonicalValue } from "./canonicalDigest.js";
-import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
-import { nulFreeStringSchema } from "./localPath.js";
-import {
-  binaryTargetIdentity,
-  directoryTargetIdentitySchema,
-  type DirectoryTargetIdentity,
-  fileTargetSelectionSchema,
-  nonFileTargetIdentitySchema,
-  sessionTargetIdentitySchema,
-  unknownTargetIdentitySchema,
-  type NonFileTargetIdentity,
-  sameTargetIdentity,
-  type FileTargetIdentity,
-  type FileTargetSelection,
-  type TargetIdentity,
-} from "./targetIdentity.js";
 
 import {
   analysisProfileSchema,
   type AnalysisProfileCommitment,
 } from "./analysisProfile.js";
 import type { BinaryArchitecture, BinaryTarget } from "./binaryTargetTypes.js";
+import { digestCanonicalValue } from "./canonicalDigest.js";
+import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
+import { digestSchema, prefixedDigestSchema } from "./digests.js";
+import {
+  EVIDENCE_FORMAT_REVISION,
+  admitEvidenceRecordFormat,
+  evidenceFormatSchema,
+} from "./evidenceFormat.js";
+import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  freezeJsonSnapshot,
+  freezeOwnedJsonTreeSnapshot,
+  immutableJsonSnapshotMember,
+  isImmutableJsonSnapshot,
+} from "./immutableJson.js";
 import {
   detachedJsonObjectSchema,
   detachedJsonValueSchema,
@@ -41,29 +32,39 @@ import {
   jsonValueValidationSteps,
   type JsonValue,
 } from "./jsonValue.js";
-import {
-  freezeJsonSnapshot,
-  freezeOwnedJsonTreeSnapshot,
-  canBorrowParsedJsonSnapshot,
-  immutableJsonSnapshotMember,
-  isImmutableJsonSnapshot,
-} from "./immutableJson.js";
-import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+import { nulFreeStringSchema } from "./localPath.js";
 import {
   evidenceRelationshipCoverageSchema,
   type EvidenceRelationshipCoverage,
 } from "./relationshipCoverage.js";
+import {
+  binaryTargetIdentity,
+  directoryTargetIdentitySchema,
+  fileTargetSelectionSchema,
+  nonFileTargetIdentitySchema,
+  sameTargetIdentity,
+  sessionTargetIdentitySchema,
+  unknownTargetIdentitySchema,
+  type DirectoryTargetIdentity,
+  type FileTargetIdentity,
+  type FileTargetSelection,
+  type NonFileTargetIdentity,
+  type TargetIdentity,
+} from "./targetIdentity.js";
 
-/** Predicate shared by ordinary provider analysis observations. */
+/** Predicate of an ordinary provider analysis observation. */
 export const ANALYSIS_EVIDENCE_PREDICATE = "rea.analysis";
 
-/** Provider identity schema shared by evidence-bearing persistence formats. */
+const text = z.string().min(1);
+const evidenceIdSchema = prefixedDigestSchema("ev");
+
 export const providerSchema = z.strictObject({
-  id: z.string().min(1),
-  name: z.string().min(1),
+  id: text,
+  name: text,
   version: z.string().nullable(),
 });
-/** Formats whose identity carries each selection kind. */
+
+/** The formats whose identity may carry each kind of selection. */
 const SELECTION_FORMATS: Readonly<
   Record<FileTargetSelection["kind"], readonly string[]>
 > = {
@@ -71,81 +72,67 @@ const SELECTION_FORMATS: Readonly<
   "esp-flash": ["esp-flash-image"],
   "universal-slice": ["mach-o-universal"],
 };
-/** The file identity an Evidence subject commits to, with its format-owned declaration. */
-const subjectIdentitySchema = withEvidenceSubjectDeclaration(
+
+const fileIdentitySchema = withEvidenceSubjectDeclaration(
   z.strictObject({
     kind: z.literal("file"),
     sha256: digestSchema,
     selection: fileTargetSelectionSchema.nullable(),
   }),
-).superRefine((identity, context) => {
-  if (
-    identity.selection !== null &&
-    !SELECTION_FORMATS[identity.selection.kind].includes(identity.format)
-  )
+).superRefine(({ selection, format }, context) => {
+  if (selection !== null && !SELECTION_FORMATS[selection.kind].includes(format))
     context.addIssue({
       code: "custom",
       path: ["selection"],
-      message: `A ${identity.selection.kind} selection does not apply to format ${identity.format}`,
+      message: `A ${selection.kind} selection does not apply to format ${format}`,
     });
 });
+
+/** Beside the committed identity, a local subject carries display facts. */
+const displayFacts = { name: text, local_path: nulFreeStringSchema };
 const fileSubjectSchema = z.strictObject({
-  /** The committed target identity; the remaining members are display facts. */
-  identity: subjectIdentitySchema,
-  name: z.string().min(1),
-  local_path: nulFreeStringSchema,
+  identity: fileIdentitySchema,
+  ...displayFacts,
 });
-/** A directory named by its complete root digest, with the same display facts as a file. */
 const directorySubjectSchema = z.strictObject({
   identity: directoryTargetIdentitySchema,
-  name: z.string().min(1),
-  local_path: nulFreeStringSchema,
+  ...displayFacts,
 });
-/** A debugger session whose launch file is validated like a file subject. */
-const sessionSubjectIdentitySchema = sessionTargetIdentitySchema.extend({
-  target: z.discriminatedUnion("kind", [
-    subjectIdentitySchema,
-    unknownTargetIdentitySchema,
-  ]),
-});
-/** A subject that names no local path (a URL, process, session, or unknown target) has no display facts. */
-const nonFileSubjectSchema = z.strictObject({
-  identity: z.discriminatedUnion("kind", [
-    nonFileTargetIdentitySchema,
-    sessionSubjectIdentitySchema,
-  ]),
-  name: z.null(),
-  local_path: z.null(),
-});
-const subjectSchema = z.union([
+
+export const evidenceSubjectSchema = z.union([
   fileSubjectSchema,
   directorySubjectSchema,
-  nonFileSubjectSchema,
-]);
-/** The Evidence subject, for persistence formats that embed one. */
-export const evidenceSubjectSchema = subjectSchema;
-/** Source location attached to an evidence observation. */
-/** Source-location schema shared by evidence-bearing persistence formats. */
-export const evidenceLocationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("address"), address: z.string().min(1) }),
+  // A URL, process, session or unknown target names no local path.
   z.strictObject({
-    kind: z.literal("address-range"),
-    start: z.string().min(1),
-    end: z.string().min(1),
-  }),
-  z.strictObject({ kind: z.literal("artifact-path"), path: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal("file-offset"),
-    offset: z.int().min(0),
-  }),
-  z.strictObject({
-    kind: z.literal("file-offset-range"),
-    start: z.int().min(0),
-    end: z.int().min(0),
+    identity: z.discriminatedUnion("kind", [
+      nonFileTargetIdentitySchema,
+      // A session's launch file is validated like a file subject.
+      sessionTargetIdentitySchema.extend({
+        target: z.discriminatedUnion("kind", [
+          fileIdentitySchema,
+          unknownTargetIdentitySchema,
+        ]),
+      }),
+    ]),
+    name: z.null(),
+    local_path: z.null(),
   }),
 ]);
 
-/** Source authority vocabulary owned by Evidence and reused by its consumers. */
+const fileOffset = z.int().min(0);
+
+export const evidenceLocationSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("address"), address: text }),
+  z.strictObject({ kind: z.literal("address-range"), start: text, end: text }),
+  z.strictObject({ kind: z.literal("artifact-path"), path: text }),
+  z.strictObject({ kind: z.literal("file-offset"), offset: fileOffset }),
+  z.strictObject({
+    kind: z.literal("file-offset-range"),
+    start: fileOffset,
+    end: fileOffset,
+  }),
+]);
+
 export const evidenceAuthoritySchema = z.enum([
   "shipped-artifact",
   "controlled-replay",
@@ -155,18 +142,14 @@ export const evidenceAuthoritySchema = z.enum([
 ]);
 
 const executionEnvironmentSchema = z.strictObject({
-  id: z.string().min(1),
-  platform: z.string().min(1),
-  architecture: z.string().min(1),
+  id: text,
+  platform: text,
+  architecture: text,
   isolation: z.enum(["none", "process", "container", "virtual-machine"]),
 });
 
-/**
- * Where the recording session's provider came from and how the other
- * candidates fared. Session provenance, not observation identity: the same
- * result observed under a different selection is the same observation.
- */
-const providerSelectionProvenanceSchema = z
+/** How the recording session came by its provider; not part of the Evidence ID. */
+const providerSelectionSchema = z
   .strictObject({
     selection_source: z.enum([
       "request",
@@ -180,26 +163,22 @@ const providerSelectionProvenanceSchema = z
           selected: z.boolean(),
           availability: z.enum(["available", "unavailable", "unknown"]),
           target_support: z.enum(["supported", "unsupported", "unknown"]),
-          rejection_codes: z.array(z.string().min(1)),
+          rejection_codes: z.array(text),
         }),
       )
-      // The object carries no separate selected-provider id, so a reader can
-      // only name the recording session's provider when exactly one candidate
-      // claims the selection. An imported bundle with zero or several would
-      // re-export ambiguous provenance under a stable Evidence id.
+      // No member names the selected provider, so exactly one candidate must
+      // claim it, and a session only ever binds an available, supported one.
       .refine(
         (candidates) => {
-          const selected = candidates.filter(({ selected }) => selected);
-          if (selected.length !== 1) return false;
-          // Every registry path binds a provider only after its availability
-          // and target support both succeeded, so a selected candidate that
-          // reports either as not-known never came from a recording session.
-          const [candidate] = selected;
+          const chosen = candidates.filter(({ selected }) => selected);
           return (
-            candidate !== undefined &&
-            candidate.availability === "available" &&
-            candidate.target_support === "supported" &&
-            candidate.rejection_codes.length === 0
+            chosen.length === 1 &&
+            chosen.every(
+              (candidate) =>
+                candidate.availability === "available" &&
+                candidate.target_support === "supported" &&
+                candidate.rejection_codes.length === 0,
+            )
           );
         },
         {
@@ -212,68 +191,66 @@ const providerSelectionProvenanceSchema = z
     "Selected-session provider provenance; excluded from Evidence semantic identity.",
   );
 export type ProviderSelectionProvenance = z.infer<
-  typeof providerSelectionProvenanceSchema
+  typeof providerSelectionSchema
 >;
+
 const callerInputPathsSchema = z.record(
   nulFreeStringSchema,
   z.union([nulFreeStringSchema, z.array(nulFreeStringSchema)]),
 );
-/** Caller-selected auxiliary paths, retaining ordered repeated options. */
+/** Auxiliary paths the caller selected, by argument name; repeats keep their order. */
 export type CallerInputPaths = Readonly<
   Record<string, string | readonly string[]>
 >;
 
-const evidenceBaseSchema = z
-  .object({
-    evidence_id: prefixedDigestSchema("ev"),
-    /** Selects the reader; not part of the committed content. */
-    evidence_format: evidenceFormatSchema,
-    subject: subjectSchema,
-    provider: providerSchema,
-    analysis_profile: analysisProfileSchema.nullable(),
-    predicate_type: z.string().min(1),
-    operation: z.string().min(1),
-    parameters: jsonObjectSchema,
-    /** Verbatim selected path; present only when the request selected one directly. */
-    caller_input_path: nulFreeStringSchema
-      .exactOptional()
-      .describe("Verbatim direct-request path; not part of semantic identity."),
-    caller_input_paths: callerInputPathsSchema
-      .exactOptional()
-      .describe(
-        "Verbatim auxiliary input paths keyed by argument name; repeated selections retain their order. Caller assertions are outside semantic identity.",
-      ),
-    provider_selection: providerSelectionProvenanceSchema
-      .exactOptional()
-      .describe(
-        "Provider selection provenance of the recording session; absent on older records and outside semantic identity.",
-      ),
-    raw_result: jsonValueSchema.nullable(),
-    normalized_result: jsonValueSchema,
-    confidence: z.enum(["observed", "derived", "inferred"]),
-    authority: evidenceAuthoritySchema,
-    environment: executionEnvironmentSchema.nullable(),
-    limitations: z.array(z.string()),
-    relationship_coverage: evidenceRelationshipCoverageSchema.nullable(),
-    locations: z.array(evidenceLocationSchema),
-    evidence_links: z.array(prefixedDigestSchema("ev")),
-  })
-  .strict();
+const recordSchema = z.strictObject({
+  evidence_id: evidenceIdSchema,
+  evidence_format: evidenceFormatSchema,
+  subject: evidenceSubjectSchema,
+  provider: providerSchema,
+  analysis_profile: analysisProfileSchema.nullable(),
+  predicate_type: text,
+  operation: text,
+  parameters: jsonObjectSchema,
+  caller_input_path: nulFreeStringSchema
+    .exactOptional()
+    .describe("Verbatim direct-request path; not part of semantic identity."),
+  caller_input_paths: callerInputPathsSchema
+    .exactOptional()
+    .describe(
+      "Verbatim auxiliary input paths keyed by argument name; repeated selections retain their order. Caller assertions are outside semantic identity.",
+    ),
+  provider_selection: providerSelectionSchema
+    .exactOptional()
+    .describe(
+      "Provider selection provenance of the recording session; absent on older records and outside semantic identity.",
+    ),
+  raw_result: jsonValueSchema.nullable(),
+  normalized_result: jsonValueSchema,
+  confidence: z.enum(["observed", "derived", "inferred"]),
+  authority: evidenceAuthoritySchema,
+  environment: executionEnvironmentSchema.nullable(),
+  limitations: z.array(z.string()),
+  relationship_coverage: evidenceRelationshipCoverageSchema.nullable(),
+  locations: z.array(evidenceLocationSchema),
+  evidence_links: z.array(evidenceIdSchema),
+});
 
-/** Require a reported analysis profile to identify the observation provider. */
+type EvidenceRecord = z.infer<typeof recordSchema>;
+
+/** A reported analysis profile must name the provider of the observation. */
 export const validateAnalysisProfileProvider = (
-  evidence: Pick<
-    z.infer<typeof evidenceBaseSchema>,
-    "analysis_profile" | "provider"
-  >,
+  {
+    analysis_profile: profile,
+    provider,
+  }: Pick<EvidenceRecord, "analysis_profile" | "provider">,
   context: z.RefinementCtx,
 ): void => {
-  const profile = evidence.analysis_profile;
   if (
     profile !== null &&
-    (profile.provider.id !== evidence.provider.id ||
-      profile.provider.name !== evidence.provider.name ||
-      profile.provider.version !== evidence.provider.version)
+    (["id", "name", "version"] as const).some(
+      (member) => profile.provider[member] !== provider[member],
+    )
   )
     context.addIssue({
       code: "custom",
@@ -282,13 +259,13 @@ export const validateAnalysisProfileProvider = (
     });
 };
 
-/** Strict, provider-neutral record for one successful public observation. */
-export const evidenceSchema = evidenceBaseSchema.superRefine(
+/** One successful public observation; the ID is checked by `parseEvidence`, not here. */
+export const evidenceSchema = recordSchema.superRefine(
   validateAnalysisProfileProvider,
 );
 
-/** Strict Evidence parser that detaches sealed JSON payloads for mutable caller exports. */
-export const detachedEvidenceSchema = evidenceBaseSchema
+/** `evidenceSchema` whose JSON payloads are mutable copies, for caller exports. */
+export const detachedEvidenceSchema = recordSchema
   .safeExtend({
     parameters: detachedJsonObjectSchema,
     raw_result: detachedJsonValueSchema.nullable(),
@@ -296,149 +273,152 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
-const authenticatedEvidenceSchema = evidenceSchema.superRefine(
-  (evidence, context) => {
-    const { evidence_id: evidenceId, ...withoutId } = evidence;
-    if (computeEvidenceId(withoutId) !== evidenceId)
-      context.addIssue({
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      });
-  },
-);
-
-/** Complete observation whose normalized payload retains its operation-specific type. */
-type EvidenceSchemaValue = z.infer<typeof evidenceSchema>;
-export type Evidence<Result extends JsonValue = JsonValue> =
-  EvidenceSchemaValue & {
-    readonly normalized_result: Result;
-  };
-const immutableEvidenceSnapshots = new WeakMap<object, Evidence>();
-const immutableResultSchema = z
-  .custom<JsonValue>(isImmutableJsonSnapshot)
-  .superRefine((value, context) => {
-    const issue = jsonValueValidationIssue(value);
-    if (issue !== undefined)
-      context.addIssue({ code: "custom", message: issue });
-  });
-const immutableResultEvidenceSchema = evidenceSchema.safeExtend({
-  normalized_result: immutableResultSchema,
-});
+export type Evidence<Result extends JsonValue = JsonValue> = EvidenceRecord & {
+  readonly normalized_result: Result;
+};
 export type EvidenceLocation = z.infer<typeof evidenceLocationSchema>;
+export type EvidenceAuthority = z.infer<typeof evidenceAuthoritySchema>;
+export type EvidenceProvider = Readonly<z.output<typeof providerSchema>>;
 
-/** Candidate local artifact identity validated by the Evidence subject schema. */
-export interface EvidenceSubjectTarget {
-  readonly path: string;
-  /** The file's SHA-256, or a directory's complete tree digest. */
-  readonly sha256: string;
-  readonly format: z.infer<typeof subjectIdentitySchema>["format"];
-  readonly architecture?: BinaryArchitecture;
-  /**
-   * What the observation selected inside the bytes. Null selects nothing: the
-   * observation covers the whole file even when a session opened one slice of
-   * it. Absent also selects nothing, except that a session binds a subject
-   * naming its open target's bytes to that target's selection.
-   */
-  readonly selection?: FileTargetSelection | null;
-  /**
-   * Present only for a directory named by its complete tree digest: the
-   * digest's algorithm and version. `sha256` is then that digest and
-   * `format` is `directory`. Absent, the target is a file.
-   */
-  readonly tree?: DirectoryTreeAlgorithm;
-  /** Preserve an existing Evidence subject's display name when deriving observations. */
-  readonly name?: string;
-}
+type Subject = Evidence["subject"];
+type FileSubject = z.infer<typeof fileSubjectSchema>;
+type LocalSubject = FileSubject | z.infer<typeof directorySubjectSchema>;
+/** Any holder of an Evidence subject; a partial record has none. */
+type SubjectHolder = { readonly subject?: Subject | undefined };
 
-/** The tree digest algorithm a directory subject names. */
+/** The algorithm and version of the tree digest that names a directory subject. */
 export type DirectoryTreeAlgorithm = Pick<
   DirectoryTargetIdentity,
   "algorithm" | "version"
 >;
 
-/** What a producer names as an Evidence subject: a file or directory target, or an identity without a local path such as a URL or an explicit unknown. */
+/** A local file or directory a producer names as an Evidence subject. */
+export interface EvidenceSubjectTarget {
+  readonly path: string;
+  /** The file's SHA-256, or the directory's complete tree digest. */
+  readonly sha256: string;
+  readonly format: FileSubject["identity"]["format"];
+  readonly architecture?: BinaryArchitecture;
+  /**
+   * What the observation selected inside the bytes; null and absent both
+   * select nothing, except that a session binds an absent selection of its
+   * open target's bytes to that target's selection.
+   */
+  readonly selection?: FileTargetSelection | null;
+  /** Present only for a directory, whose `format` is then `directory`. */
+  readonly tree?: DirectoryTreeAlgorithm;
+  /** Display name to keep; defaults to the path's base name. */
+  readonly name?: string;
+}
+
 export type EvidenceSubjectInput =
   | EvidenceSubjectTarget
   | BinaryTarget
   | NonFileTargetIdentity;
 
-type FileEvidenceSubject = z.infer<typeof fileSubjectSchema>;
-type DirectoryEvidenceSubject = z.infer<typeof directorySubjectSchema>;
+export interface EvidenceObservationInput {
+  /** Defaults to `ANALYSIS_EVIDENCE_PREDICATE`. */
+  readonly predicateType?: string;
+  readonly operation: string;
+  readonly parameters: unknown;
+  readonly result: unknown;
+  readonly analysisProfile?: AnalysisProfileCommitment;
+  readonly rawResult?: unknown;
+  /** Defaults to "observed". */
+  readonly confidence?: EvidenceRecord["confidence"];
+  /** Defaults to "shipped-artifact", or "analyst-inference" for an unknown target. */
+  readonly authority?: EvidenceAuthority;
+  readonly environment?: EvidenceRecord["environment"];
+  readonly limitations?: readonly string[];
+  readonly relationshipCoverage?: EvidenceRelationshipCoverage;
+  readonly locations?: readonly EvidenceLocation[];
+  readonly evidenceLinks?: readonly string[];
+}
 
-/** Whether a subject names a file. */
-const isFileSubject = (
-  subject: Evidence["subject"] | undefined,
-): subject is FileEvidenceSubject => subject?.identity.kind === "file";
+/** An observation whose payloads are already JSON. */
+export interface EvidenceObservation extends EvidenceObservationInput {
+  readonly parameters: Readonly<Record<string, JsonValue>>;
+  readonly result: JsonValue;
+  readonly rawResult?: JsonValue;
+}
 
-/** Whether a subject names a local file or directory; only those have display facts. */
+export interface EvidenceCreationOptions {
+  /** Seal the created record. */
+  readonly immutable?: boolean;
+  /** Its selected spelling is recorded only when this target is the subject. */
+  readonly callerTarget?: BinaryTarget | null | undefined;
+}
+
+const isFileSubject = (subject: Subject | undefined): subject is FileSubject =>
+  subject?.identity.kind === "file";
+
 const isLocalSubject = (
-  subject: Evidence["subject"] | undefined,
-): subject is FileEvidenceSubject | DirectoryEvidenceSubject =>
+  subject: Subject | undefined,
+): subject is LocalSubject =>
   subject?.identity.kind === "file" || subject?.identity.kind === "directory";
 
-/** Preserve the complete file or directory subject when deriving a new Evidence observation. */
+/** The file or directory a subject names, as input for a derived observation. */
 export const evidenceSubjectTarget = (
-  subject: Evidence["subject"] | undefined,
+  subject: Subject | undefined,
 ): EvidenceSubjectTarget | undefined => {
   if (!isLocalSubject(subject)) return undefined;
-  const { identity } = subject;
-  if (identity.kind === "directory")
+  const { identity, name, local_path: path } = subject;
+  const { sha256 } = identity;
+  if (identity.kind === "directory") {
+    const { algorithm, version } = identity;
     return {
-      path: subject.local_path,
-      sha256: identity.sha256,
+      path,
+      sha256,
       format: "directory",
-      tree: { algorithm: identity.algorithm, version: identity.version },
-      name: subject.name,
+      tree: { algorithm, version },
+      name,
     };
+  }
+  const { format, architecture, selection } = identity;
   return {
-    path: subject.local_path,
-    sha256: identity.sha256,
-    format: identity.format,
-    name: subject.name,
-    ...(identity.architecture === null
-      ? {}
-      : { architecture: identity.architecture }),
-    ...(identity.selection === null ? {} : { selection: identity.selection }),
+    path,
+    sha256,
+    format,
+    name,
+    ...(architecture === null ? {} : { architecture }),
+    ...(selection === null ? {} : { selection }),
   };
 };
 
-/** Name the same subject in a derived observation: the file or directory target, or the same identity without a local path. */
-export const evidenceSubjectInput = (
-  subject: Evidence["subject"],
-): EvidenceSubjectInput =>
+/** The same subject as input for a derived observation. */
+export const evidenceSubjectInput = (subject: Subject): EvidenceSubjectInput =>
   evidenceSubjectTarget(subject) ?? (subject.identity as NonFileTargetIdentity);
 
-/** The one projection of a producer's subject input into its target identity. */
 export const evidenceSubjectTargetIdentity = (
   target: EvidenceSubjectTarget | BinaryTarget,
 ): FileTargetIdentity | DirectoryTargetIdentity => {
   if ("kind" in target) return binaryTargetIdentity(target);
-  if (target.tree === undefined)
+  const { sha256, format, architecture, selection = null, tree } = target;
+  if (tree === undefined)
     return {
       kind: "file",
-      sha256: target.sha256,
-      format: target.format,
-      architecture: target.architecture ?? null,
-      selection: target.selection ?? null,
+      sha256,
+      format,
+      architecture: architecture ?? null,
+      selection,
     };
   if (
-    target.format !== "directory" ||
-    target.architecture !== undefined ||
-    (target.selection ?? null) !== null
+    format !== "directory" ||
+    architecture !== undefined ||
+    selection !== null
   )
     throw new TypeError(
       "A directory subject names only its tree digest; it has no format other than directory, architecture or selection",
     );
   return {
     kind: "directory",
-    algorithm: target.tree.algorithm,
-    version: target.tree.version,
-    sha256: target.sha256,
+    algorithm: tree.algorithm,
+    version: tree.version,
+    sha256,
   };
 };
 
-/** Rebind a matching immutable artifact subject to the caller's selected path. */
+/** `subject` at `target`'s path when both name the same identity. */
 export const rebindEvidenceSubjectTargetPath = (
   subject: EvidenceSubjectTarget,
   target: EvidenceSubjectTarget | BinaryTarget,
@@ -450,122 +430,159 @@ export const rebindEvidenceSubjectTargetPath = (
     ? { ...subject, path: target.path }
     : subject;
 
-/** The one builder of a persisted Evidence subject from a producer's target. */
-export const evidenceSubject = (
-  target: EvidenceSubjectInput,
-): Evidence["subject"] =>
-  subjectSchema.parse(
+const displayName = (path: string): string => basename(path) || "artifact";
+
+/** Build and validate the persisted subject for a producer's target. */
+export const evidenceSubject = (target: EvidenceSubjectInput): Subject =>
+  evidenceSubjectSchema.parse(
     "path" in target
       ? {
           identity: evidenceSubjectTargetIdentity(target),
           name:
             ("name" in target ? target.name : undefined) ??
-            (basename(target.path) || "artifact"),
+            displayName(target.path),
           local_path: target.path,
         }
       : { identity: target, name: null, local_path: null },
   );
-/** The target identity an Evidence record commits to; absent only for a partial record. */
-export const evidenceTargetIdentity = (evidence: {
-  readonly subject?: Evidence["subject"] | undefined;
-}): TargetIdentity | null => evidence.subject?.identity ?? null;
 
-/** The file identity an Evidence record names, when its subject is a file. */
-export const evidenceFileTarget = (evidence: {
-  readonly subject?: Evidence["subject"] | undefined;
-}): FileTargetIdentity | undefined => {
-  const identity = evidenceTargetIdentity(evidence);
-  return identity?.kind === "file" ? identity : undefined;
-};
+/** The identity a record commits to; null only for a partial record. */
+export const evidenceTargetIdentity = (
+  evidence: SubjectHolder,
+): TargetIdentity | null => evidence.subject?.identity ?? null;
 
-/** The content identity a local file or directory subject commits to. */
-export const evidenceLocalTarget = (evidence: {
-  readonly subject?: Evidence["subject"] | undefined;
-}): FileTargetIdentity | DirectoryTargetIdentity | undefined => {
+export const evidenceLocalTarget = (
+  evidence: SubjectHolder,
+): FileTargetIdentity | DirectoryTargetIdentity | undefined => {
   const identity = evidenceTargetIdentity(evidence);
   return identity?.kind === "file" || identity?.kind === "directory"
     ? identity
     : undefined;
 };
 
-/** Display facts beside the subject identity; never part of the Evidence ID. */
-export const evidenceSubjectDisplay = (evidence: {
-  readonly subject?: Evidence["subject"] | undefined;
-}): { readonly name: string; readonly local_path: string } | undefined => {
-  const subject = evidence.subject;
-  return isLocalSubject(subject)
-    ? { name: subject.name, local_path: subject.local_path }
-    : undefined;
+export const evidenceFileTarget = (
+  evidence: SubjectHolder,
+): FileTargetIdentity | undefined => {
+  const identity = evidenceLocalTarget(evidence);
+  return identity?.kind === "file" ? identity : undefined;
 };
 
-export type EvidenceAuthority = z.infer<typeof evidenceAuthoritySchema>;
-type ExecutionEnvironment = z.infer<typeof executionEnvironmentSchema>;
+/** The display facts of a local subject, which the Evidence ID never covers. */
+export const evidenceSubjectDisplay = ({
+  subject,
+}: SubjectHolder):
+  | { readonly name: string; readonly local_path: string }
+  | undefined =>
+  isLocalSubject(subject)
+    ? { name: subject.name, local_path: subject.local_path }
+    : undefined;
 
-export type EvidenceProvider = Readonly<z.output<typeof providerSchema>>;
+type EvidenceContent = Omit<EvidenceRecord, "evidence_id">;
 
-/** Payloads admitted and snapshotted by the ordinary Evidence constructor. */
-export interface EvidenceObservationInput {
-  readonly predicateType?: string;
-  readonly operation: string;
-  readonly parameters: unknown;
-  readonly result: unknown;
-  readonly analysisProfile?: AnalysisProfileCommitment;
-  readonly rawResult?: unknown;
-  readonly confidence?: "observed" | "derived" | "inferred";
-  readonly authority?: EvidenceAuthority;
-  readonly environment?: ExecutionEnvironment | null;
-  readonly limitations?: readonly string[];
-  readonly relationshipCoverage?: EvidenceRelationshipCoverage;
-  readonly locations?: readonly EvidenceLocation[];
-  readonly evidenceLinks?: readonly string[];
-}
+const COMMITTED_MEMBERS = [
+  "provider",
+  "analysis_profile",
+  "predicate_type",
+  "operation",
+  "parameters",
+  "raw_result",
+  "normalized_result",
+  "confidence",
+  "authority",
+  "environment",
+  "limitations",
+  "relationship_coverage",
+  "locations",
+  "evidence_links",
+] as const;
 
-/** Producer facts that already promise JSON, including cooperative Evidence input. */
-export interface EvidenceObservation extends EvidenceObservationInput {
-  readonly parameters: Readonly<Record<string, JsonValue>>;
-  readonly result: JsonValue;
-  readonly rawResult?: JsonValue;
-}
-
-type EvidenceWithoutId = Omit<EvidenceSchemaValue, "evidence_id">;
-
-/** Content committed by an Evidence ID, excluding local request/display metadata. */
+/** What an Evidence ID commits to: no display, request or format metadata. */
 export const evidenceSemanticContent = (
-  evidence: EvidenceWithoutId,
+  evidence: EvidenceContent,
 ): Record<string, JsonValue> => ({
   subject: evidence.subject.identity,
-  provider: evidence.provider,
-  analysis_profile: evidence.analysis_profile,
-  predicate_type: evidence.predicate_type,
-  operation: evidence.operation,
-  parameters: evidence.parameters,
-  raw_result: evidence.raw_result,
-  normalized_result: evidence.normalized_result,
-  confidence: evidence.confidence,
-  authority: evidence.authority,
-  environment: evidence.environment,
-  limitations: evidence.limitations,
-  relationship_coverage: evidence.relationship_coverage,
-  locations: evidence.locations,
-  evidence_links: evidence.evidence_links,
+  ...Object.fromEntries(
+    COMMITTED_MEMBERS.map((member) => [member, evidence[member]] as const),
+  ),
 });
 
-/** Hash semantic content, including raw results and excluding local metadata. */
-const computeEvidenceId = (evidence: EvidenceWithoutId): string =>
+const computeEvidenceId = (evidence: EvidenceContent): string =>
   `ev_${digestCanonicalValue(evidenceSemanticContent(evidence), "Evidence")}`;
 
-/** Parse evidence and reject a syntactically valid but tampered semantic ID. */
+/** A fresh issue each time: zod records the refused input on the object it is given. */
+const idMismatch = () => ({
+  code: "custom" as const,
+  path: ["evidence_id"],
+  message: "Evidence semantic identifier does not match its record",
+});
+
+const carriesOwnId = (evidence: EvidenceRecord): boolean =>
+  computeEvidenceId(evidence) === evidence.evidence_id;
+
+const authenticatedEvidenceSchema = evidenceSchema.superRefine(
+  (evidence, context) => {
+    if (!carriesOwnId(evidence)) context.addIssue(idMismatch());
+  },
+);
+
+/** Authenticated records whose whole JSON tree is frozen. */
+const sealedEvidence = new WeakMap<object, Evidence>();
+
+const sealRecord = (evidence: Evidence): Evidence => {
+  freezeJsonSnapshot(evidence);
+  sealedEvidence.set(evidence, evidence);
+  return evidence;
+};
+
+/**
+ * Seal a copy of sealed `source` that replaces a few envelope members. The
+ * members it shares are registered as sealed first, so sealing the copy never
+ * walks their payloads.
+ */
+const sealRebound = (source: Evidence, rebound: Evidence): Evidence => {
+  for (const member of Object.keys(source))
+    immutableJsonSnapshotMember(source, member);
+  return sealRecord(rebound);
+};
+
+/** Parse a record and refuse one whose ID does not match its content. */
 export const parseEvidence = (input: unknown): Evidence => {
-  const immutable =
+  const sealed =
     typeof input === "object" && input !== null
-      ? immutableEvidenceSnapshots.get(input)
+      ? sealedEvidence.get(input)
       : undefined;
-  if (immutable !== undefined) return immutable;
+  if (sealed !== undefined) return sealed;
   admitEvidenceRecordFormat(input);
   return authenticatedEvidenceSchema.parse(input);
 };
 
-/** Evidence owns all presentation metadata excluded from its semantic identity. */
+/** Authenticate and seal; a value that is not already a sealed snapshot is copied. */
+export const immutableEvidence = (input: unknown): Evidence => {
+  const parsed = parseEvidence(input);
+  return sealRecord(
+    canBorrowParsedJsonSnapshot(input, parsed) ? input : parsed,
+  );
+};
+
+/**
+ * Authenticate a record `evidenceSchema` has already parsed and the caller
+ * exclusively owns, without a second parse or copy.
+ */
+export const authenticateParsedEvidence = (
+  record: Evidence,
+  seal: boolean,
+): Evidence => {
+  const sealed = sealedEvidence.get(record);
+  if (sealed !== undefined) return sealed;
+  admitEvidenceRecordFormat(record);
+  if (!carriesOwnId(record)) throw new z.ZodError([idMismatch()]);
+  return seal ? sealRecord(freezeOwnedJsonTreeSnapshot(record)) : record;
+};
+
+export const isImmutableEvidence = (evidence: Evidence): boolean =>
+  sealedEvidence.has(evidence);
+
+/** Whether two records agree on every member outside the Evidence ID. */
 export const evidenceDisplayMetadataAgree = (
   left: Evidence,
   right: Evidence,
@@ -577,222 +594,209 @@ export const evidenceDisplayMetadataAgree = (
   isDeepStrictEqual(left.provider_selection, right.provider_selection);
 
 /**
- * Adopt the display metadata an incoming copy actually carries, keeping the
- * retained subject and caller-selected inputs where the copy omits them.
- *
- * A copy is produced by a different recording session; it may render the same
- * semantic record without the caller's selected paths or subject display.
- * Display metadata is a presentation fact of the session that recorded the
- * observation, so omission cannot stand for deletion.
+ * Merge the display metadata of a copy recorded by another session into the
+ * retained record. An omission never deletes: the retained caller paths win,
+ * the copy's provider selection and file display facts win where present, and
+ * any subject that is not a file is kept as retained.
  */
 export const adoptEvidenceDisplayMetadata = (
   retained: Evidence,
   incoming: Evidence,
 ): Evidence => {
-  const subject = mergedSubjectDisplay(retained.subject, incoming.subject);
-  // Display metadata names the caller's selection for this observation. A
-  // record already held under the semantic ID keeps the selection this ledger
-  // recorded first; a later copy only supplies a fact the retained value lacks.
-  const callerInputPath =
-    retained.caller_input_path ?? incoming.caller_input_path;
-  const callerInputPaths =
-    retained.caller_input_paths ?? incoming.caller_input_paths;
-  const providerSelection =
-    incoming.provider_selection ?? retained.provider_selection;
+  const {
+    subject: kept,
+    caller_input_path: keptPath,
+    caller_input_paths: keptPaths,
+    provider_selection: keptSelection,
+    ...rest
+  } = retained;
+  const from = incoming.subject;
+  const subject =
+    isFileSubject(kept) &&
+    isFileSubject(from) &&
+    (from.name !== kept.name || from.local_path !== kept.local_path)
+      ? {
+          ...kept,
+          name: from.name,
+          local_path: from.local_path || kept.local_path,
+        }
+      : kept;
+  const callerInputPath = keptPath ?? incoming.caller_input_path;
+  const callerInputPaths = keptPaths ?? incoming.caller_input_paths;
+  const providerSelection = incoming.provider_selection ?? keptSelection;
   if (
-    subject === retained.subject &&
-    callerInputPath === retained.caller_input_path &&
-    callerInputPaths === retained.caller_input_paths &&
-    isDeepStrictEqual(providerSelection, retained.provider_selection)
+    subject === kept &&
+    callerInputPath === keptPath &&
+    callerInputPaths === keptPaths &&
+    isDeepStrictEqual(providerSelection, keptSelection)
   )
     return retained;
-  const display: Record<string, unknown> = { ...retained };
-  delete display.subject;
-  delete display.caller_input_path;
-  delete display.caller_input_paths;
-  delete display.provider_selection;
-  if (subject !== undefined) display.subject = subject;
-  if (callerInputPath !== undefined)
-    display.caller_input_path = callerInputPath;
-  if (callerInputPaths !== undefined)
-    display.caller_input_paths = callerInputPaths;
-  if (providerSelection !== undefined)
-    display.provider_selection = providerSelection;
-  return rememberReboundEvidence(retained, display as unknown as Evidence);
+  return sealRebound(retained, {
+    ...rest,
+    ...(subject === undefined ? {} : { subject }),
+    ...(callerInputPath === undefined
+      ? {}
+      : { caller_input_path: callerInputPath }),
+    ...(callerInputPaths === undefined
+      ? {}
+      : { caller_input_paths: callerInputPaths }),
+    ...(providerSelection === undefined
+      ? {}
+      : { provider_selection: providerSelection }),
+  } as Evidence);
 };
 
-/**
- * Per-field display facts keep the retained value wherever the copy omits one.
- * The subject is either present or null, so a null copy keeps the retained
- * subject rather than clearing the display identity.
- */
-const mergedSubjectDisplay = (
-  retained: Evidence["subject"],
-  incoming: Evidence["subject"],
-): Evidence["subject"] => {
-  if (retained === incoming) return retained;
-  // A copy that carries no subject cannot clear the recording session's one.
-  if (retained === null || incoming === null) return retained;
-  // Only a file subject carries display facts; every other subject is
-  // identity, so the retained one wins rather than being rewritten.
-  if (!isFileSubject(retained) || !isFileSubject(incoming)) return retained;
-  if (
-    incoming.name === retained.name &&
-    incoming.local_path === retained.local_path
-  )
-    return retained;
-  return {
-    ...retained,
-    name: incoming.name,
-    local_path: incoming.local_path || retained.local_path,
-  };
-};
-
-/** Authenticate and seal a ledger-owned snapshot; external mutable values are copied first. */
-export const immutableEvidence = (input: unknown): Evidence => {
-  const parsed = parseEvidence(input);
-  return rememberImmutableEvidence(
-    canBorrowParsedJsonSnapshot(input, parsed) ? input : parsed,
-  );
-};
-
-/**
- * Authenticate a record already validated and exclusively owned by
- * `evidenceSchema`, avoiding a second schema parse and deep clone.
- */
-export const authenticateParsedEvidence = (
-  record: Evidence,
-  seal: boolean,
-): Evidence => {
-  const immutable = immutableEvidenceSnapshots.get(record);
-  if (immutable !== undefined) return immutable;
-  admitEvidenceRecordFormat(record);
-  const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId) !== evidenceId)
-    throw new z.ZodError([
-      {
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      },
-    ]);
-  if (!seal) return record;
-  return rememberImmutableEvidence(freezeOwnedJsonTreeSnapshot(record));
-};
-
-/** Rebind display path metadata when an authenticated record names this target. */
+/** Point the display path and name at `target` when the record names its identity. */
 export const rebindEvidenceToTargetPath = (
   evidence: Evidence,
   target: EvidenceSubjectTarget,
 ): Evidence => {
-  const subject = evidence.subject;
-  if (!isLocalSubject(subject)) return evidence;
+  const { subject } = evidence;
   if (
-    !sameTargetIdentity(subject.identity, evidenceSubjectTargetIdentity(target))
+    !isLocalSubject(subject) ||
+    !sameTargetIdentity(
+      subject.identity,
+      evidenceSubjectTargetIdentity(target),
+    ) ||
+    (target.path === subject.local_path &&
+      (target.name === undefined || target.name === subject.name))
   )
     return evidence;
-  if (
-    target.path === subject.local_path &&
-    (target.name === undefined || target.name === subject.name)
-  )
-    return evidence;
-  const reboundSubject = subjectSchema.parse({
-    ...subject,
-    name: target.name ?? (basename(target.path) || "artifact"),
-    local_path: target.path,
-  });
-  const reboundEvidence = { ...evidence, subject: reboundSubject };
-  if (!isImmutableEvidence(evidence)) return immutableEvidence(reboundEvidence);
-
-  // The original authenticated Evidence owns immutable payloads. Only the
-  // small display subject and envelope are new, so preserve those payloads
-  // without reparsing a potentially large analysis result.
-  return rememberReboundEvidence(evidence, reboundEvidence);
+  const rebound = {
+    ...evidence,
+    subject: evidenceSubjectSchema.parse({
+      ...subject,
+      name: target.name ?? displayName(target.path),
+      local_path: target.path,
+    }),
+  };
+  // A sealed record keeps its payloads: only the subject and envelope are new.
+  return isImmutableEvidence(evidence)
+    ? sealRebound(evidence, rebound)
+    : immutableEvidence(rebound);
 };
 
-/** Bind the exact selected request path without changing semantic identity or stored history. */
+/** Record the selected request paths; the Evidence ID does not change. */
 export const withEvidenceCallerInputPath = (
   evidence: Evidence,
   rawPath: string | undefined,
   additionalPaths?: CallerInputPaths,
 ): Evidence => {
-  const callerInputPath =
+  const path =
     rawPath === undefined ? undefined : nulFreeStringSchema.parse(rawPath);
   const owned = immutableEvidence(evidence);
   const paths =
     additionalPaths === undefined
       ? undefined
       : callerInputPathsSchema.parse(additionalPaths);
-  const samePaths =
-    paths === undefined || isDeepStrictEqual(owned.caller_input_paths, paths);
-  if (
-    (callerInputPath === undefined ||
-      owned.caller_input_path === callerInputPath) &&
-    samePaths
-  )
-    return owned;
-  // The authenticated source owns its immutable payloads. Only this small
-  // envelope changes, so replay does not copy a document-sized result.
-  const rebound = {
-    ...owned,
-    ...(callerInputPath === undefined
-      ? {}
-      : { caller_input_path: callerInputPath }),
-    ...(paths === undefined ? {} : { caller_input_paths: paths }),
-  };
-  return rememberReboundEvidence(owned, rebound);
+  return (path === undefined || owned.caller_input_path === path) &&
+    (paths === undefined || isDeepStrictEqual(owned.caller_input_paths, paths))
+    ? owned
+    : sealRebound(owned, {
+        ...owned,
+        ...(path === undefined ? {} : { caller_input_path: path }),
+        ...(paths === undefined ? {} : { caller_input_paths: paths }),
+      });
 };
 
-/** Bind the recording session's provider selection facts without changing semantic identity. */
+/** Record the session's provider selection; the Evidence ID does not change. */
 export const withEvidenceProviderSelection = (
   evidence: Evidence,
   selection: ProviderSelectionProvenance | undefined,
 ): Evidence => {
   if (selection === undefined) return immutableEvidence(evidence);
-  const provenance = providerSelectionProvenanceSchema.parse(selection);
+  const provenance = providerSelectionSchema.parse(selection);
   const owned = immutableEvidence(evidence);
-  if (isDeepStrictEqual(owned.provider_selection, provenance)) return owned;
-  const rebound = { ...owned, provider_selection: provenance };
-  return rememberReboundEvidence(owned, rebound);
+  return isDeepStrictEqual(owned.provider_selection, provenance)
+    ? owned
+    : sealRebound(owned, { ...owned, provider_selection: provenance });
 };
 
-/** Carry the source's sealing proof before sealing only the changed envelope. */
-const rememberReboundEvidence = (
-  source: Evidence,
-  rebound: Evidence,
-): Evidence => {
-  // Each own member belongs to an authenticated immutable source. Register
-  // these shared roots so sealing the envelope never walks their payloads.
-  for (const key of Object.keys(source))
-    immutableJsonSnapshotMember(source, key);
-  return rememberImmutableEvidence(rebound);
+/**
+ * The unparsed record for an observation, borrowing the caller's collections;
+ * its `evidence_id` is a placeholder.
+ */
+export const evidenceEnvelopeForAdmission = (
+  target: EvidenceSubjectInput,
+  provider: EvidenceProvider,
+  observation: EvidenceObservationInput,
+  callerTarget?: EvidenceCreationOptions["callerTarget"],
+) => {
+  const subject = evidenceSubject(target);
+  const { id, name, version } = provider;
+  return {
+    ...(callerTarget?.callerInputPath !== undefined &&
+    isFileSubject(subject) &&
+    subject.local_path === callerTarget.path &&
+    sameTargetIdentity(subject.identity, binaryTargetIdentity(callerTarget))
+      ? { caller_input_path: callerTarget.callerInputPath }
+      : {}),
+    evidence_id: `ev_${"0".repeat(64)}`,
+    evidence_format: EVIDENCE_FORMAT_REVISION,
+    subject,
+    provider: { id, name, version },
+    analysis_profile: observation.analysisProfile ?? null,
+    predicate_type: observation.predicateType ?? ANALYSIS_EVIDENCE_PREDICATE,
+    operation: observation.operation,
+    parameters: observation.parameters,
+    raw_result: observation.rawResult ?? null,
+    normalized_result: observation.result,
+    confidence: observation.confidence ?? "observed",
+    authority:
+      observation.authority ??
+      // An unknown target names no artifact, so it cannot claim shipment.
+      (subject.identity.kind === "unknown"
+        ? "analyst-inference"
+        : "shipped-artifact"),
+    environment: observation.environment ?? null,
+    limitations: observation.limitations ?? [],
+    relationship_coverage: observation.relationshipCoverage ?? null,
+    locations: observation.locations ?? [],
+    evidence_links: observation.evidenceLinks ?? [],
+  };
 };
 
-/** Recognize authenticated Evidence whose complete reachable JSON data is immutable. */
-export const isImmutableEvidence = (evidence: Evidence): boolean =>
-  immutableEvidenceSnapshots.has(evidence);
+const immutableResultEvidenceSchema = evidenceSchema.safeExtend({
+  normalized_result: z
+    .custom<JsonValue>(isImmutableJsonSnapshot)
+    .superRefine((value, context) => {
+      const problem = jsonValueValidationIssue(value);
+      if (problem !== undefined)
+        context.addIssue({ code: "custom", message: problem });
+    }),
+});
 
-const rememberImmutableEvidence = (evidence: Evidence): Evidence => {
-  freezeJsonSnapshot(evidence);
-  immutableEvidenceSnapshots.set(evidence, evidence);
-  return evidence;
+/** Parse the envelope once; a sealed result is borrowed instead of copied. */
+const normalizeObservation = (
+  target: EvidenceSubjectInput,
+  provider: EvidenceProvider,
+  observation: EvidenceObservationInput,
+  callerTarget?: EvidenceCreationOptions["callerTarget"],
+) => {
+  const { result } = observation;
+  const sharedResult =
+    typeof result === "object" &&
+    result !== null &&
+    isImmutableJsonSnapshot(result);
+  return {
+    sharedResult,
+    normalized: (sharedResult
+      ? immutableResultEvidenceSchema
+      : evidenceSchema
+    ).parse(
+      evidenceEnvelopeForAdmission(target, provider, observation, callerTarget),
+    ),
+  };
 };
 
-/** Ownership policy for the freshly parsed Evidence snapshot. */
-export interface EvidenceCreationOptions {
-  readonly immutable?: boolean;
-  /** Selected spelling is recorded only when this target matches the subject. */
-  readonly callerTarget?: BinaryTarget | null | undefined;
-}
-
-/** Admit payloads into deterministic Evidence bound to an immutable artifact subject. */
+/** Create the Evidence of one observation; it is sealed when asked, or when the result already is. */
 export const createEvidence = (
   target: EvidenceSubjectInput,
   provider: EvidenceProvider,
   observation: EvidenceObservationInput,
   options?: EvidenceCreationOptions,
 ): Evidence => {
-  const { normalized, sharedResult } = normalizeEvidenceObservation(
+  const { normalized, sharedResult } = normalizeObservation(
     target,
     provider,
     observation,
@@ -802,18 +806,15 @@ export const createEvidence = (
     ...normalized,
     evidence_id: computeEvidenceId(normalized),
   };
-  // Seal this already parsed, exclusively owned snapshot without authenticating
-  // or copying its payload again, including later partial-error delivery.
   if (sharedResult || options?.immutable === true) {
-    // The normalizer's JSON parser clones mutable payloads into trees and only
-    // borrows previously sealed roots. No graph-sized sealing scratch is needed.
+    // The parse cloned every mutable payload into a tree this record owns.
     freezeOwnedJsonTreeSnapshot(evidence);
-    immutableEvidenceSnapshots.set(evidence, evidence);
+    sealedEvidence.set(evidence, evidence);
   }
   return evidence;
 };
 
-/** Create Evidence from owned immutable JSON while exposing cooperative computation steps. */
+/** `createEvidence` for a sealed result, yielding between bounded steps of validation and hashing. */
 export function* createImmutableEvidenceSteps(
   target: EvidenceSubjectInput,
   provider: EvidenceProvider,
@@ -823,96 +824,11 @@ export function* createImmutableEvidenceSteps(
     throw new TypeError(
       "Cooperative Evidence requires an authenticated immutable result",
     );
-  // The envelope parser below retains its usual diagnostics, using the completed
-  // immutable validation rather than traversing the payload synchronously again.
+  // The parse below then reuses this validation instead of walking the result again.
   yield* jsonValueValidationSteps(observation.result);
-  const { normalized } = normalizeEvidenceObservation(
-    target,
-    provider,
-    observation,
-  );
+  const { normalized } = normalizeObservation(target, provider, observation);
   const digest = yield* canonicalJsonDigestSteps(
     evidenceSemanticContent(normalized),
   );
-  return rememberImmutableEvidence({
-    ...normalized,
-    evidence_id: `ev_${digest}`,
-  });
+  return sealRecord({ ...normalized, evidence_id: `ev_${digest}` });
 }
-
-/** Borrow input collections for admission. */
-export const evidenceEnvelopeForAdmission = (
-  target: EvidenceSubjectInput,
-  provider: EvidenceProvider,
-  observation: EvidenceObservationInput,
-  callerTarget?: EvidenceCreationOptions["callerTarget"],
-) => {
-  const subject = evidenceSubject(target);
-  const callerInputPath =
-    callerTarget?.callerInputPath !== undefined &&
-    isFileSubject(subject) &&
-    subject.local_path === callerTarget.path &&
-    sameTargetIdentity(subject.identity, binaryTargetIdentity(callerTarget))
-      ? callerTarget.callerInputPath
-      : undefined;
-  return {
-    ...(callerInputPath === undefined
-      ? {}
-      : { caller_input_path: callerInputPath }),
-    evidence_id: `ev_${"0".repeat(64)}`,
-    evidence_format: EVIDENCE_FORMAT_REVISION,
-    subject,
-    provider: {
-      id: provider.id,
-      name: provider.name,
-      version: provider.version,
-    },
-    analysis_profile: observation.analysisProfile ?? null,
-    predicate_type: observation.predicateType ?? ANALYSIS_EVIDENCE_PREDICATE,
-    operation: observation.operation,
-    parameters: observation.parameters,
-    raw_result: observation.rawResult ?? null,
-    normalized_result: observation.result,
-    confidence: observation.confidence ?? "observed",
-    // Only a subject that names an identified target can support shipment
-    // authority; an unknown target names no artifact and claims none.
-    authority:
-      observation.authority ??
-      (subject.identity.kind === "unknown"
-        ? "analyst-inference"
-        : "shipped-artifact"),
-    environment: observation.environment ?? null,
-    limitations: observation.limitations ?? [],
-    ...(observation.relationshipCoverage === undefined
-      ? { relationship_coverage: null }
-      : { relationship_coverage: observation.relationshipCoverage }),
-    locations: observation.locations ?? [],
-    evidence_links: observation.evidenceLinks ?? [],
-  };
-};
-
-const normalizeEvidenceObservation = (
-  target: EvidenceSubjectInput,
-  provider: EvidenceProvider,
-  observation: EvidenceObservationInput,
-  callerTarget?: EvidenceCreationOptions["callerTarget"],
-) => {
-  const envelope = evidenceEnvelopeForAdmission(
-    target,
-    provider,
-    observation,
-    callerTarget,
-  );
-  const sharedResult =
-    typeof observation.result === "object" &&
-    observation.result !== null &&
-    isImmutableJsonSnapshot(observation.result);
-  const selectedSchema = sharedResult
-    ? immutableResultEvidenceSchema
-    : evidenceSchema;
-  const normalized = selectedSchema.parse(envelope);
-  // The envelope has already been parsed into an independent snapshot. Only
-  // its derived identifier changes here; parsing again clones the full payload
-  // and recomputes the same digest while the previous snapshot is still live.
-  return { normalized, sharedResult };
-};

@@ -1,6 +1,4 @@
-/**
- * Two lowercase hexadecimal digits for one byte value (0 to 255), with no
- * prefix. Callers add their own notation, such as `0x`, `%` or `\x`.
- */
-export const byteToHex = (byte: number): string =>
-  byte.toString(16).padStart(2, "0");
+/** Two lowercase hex digits, no prefix; `byte` is 0 to 255. */
+export function byteToHex(byte: number): string {
+  return byte.toString(16).padStart(2, "0");
+}

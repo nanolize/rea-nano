@@ -1,37 +1,41 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { elfFixedHeaderWidth } from "./elfFixedHeader.js";
 import { err, ok } from "./result.js";
 
-/** Fixed-header table words, before extended numbering or file-range admission. */
+/**
+ * Program and section table words of the fixed header as stored: extended
+ * numbering is not resolved and no file range is admitted.
+ */
 export const readElfRawTableDeclarations = (
   bytes: Uint8Array,
-  format: { readonly elfClass: 32 | 64; readonly byteOrder: "little" | "big" },
+  {
+    elfClass,
+    byteOrder,
+  }: { readonly elfClass: 32 | 64; readonly byteOrder: "little" | "big" },
 ) => {
-  const { elfClass, byteOrder } = format;
-  const wide = elfClass === 64;
   if (bytes.byteLength < elfFixedHeaderWidth(elfClass))
     return err({
       kind: "malformed" as const,
       message: "ELF table declarations are truncated",
     });
   const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    bufferView(bytes),
     byteOrder === "little",
     "elf",
   );
+  // The 64-bit header's two table offsets are 4 bytes wider each.
+  const shift = elfClass === 64 ? 12 : 0;
   return ok({
     programs: {
-      offset: reader.word(wide ? 32 : 28, elfClass),
-      width: reader.u16(wide ? 54 : 42),
-      count: reader.u16(wide ? 56 : 44),
+      offset: reader.word(elfClass === 64 ? 32 : 28, elfClass),
+      width: reader.u16(42 + shift),
+      count: reader.u16(44 + shift),
     },
     sections: {
-      offset: reader.word(wide ? 40 : 32, elfClass),
-      width: reader.u16(wide ? 58 : 46),
-      count: reader.u16(wide ? 60 : 48),
-      namesIndex: reader.u16(wide ? 62 : 50),
+      offset: reader.word(elfClass === 64 ? 40 : 32, elfClass),
+      width: reader.u16(46 + shift),
+      count: reader.u16(48 + shift),
+      namesIndex: reader.u16(50 + shift),
     },
   });
 };

@@ -2,45 +2,38 @@ import { compareNumber, isInteger, isSafeNumber } from "lossless-json";
 import { ownedJsonValueSchema, type JsonValue } from "./jsonValue.js";
 import { safeParseJson } from "./safeJson.js";
 
-/** Project a recorded decimal without losing significant digits. A plain integer must also be safe. */
-export const recordedJsonNumber = (source: string): number | null => {
+/** The number a recorded decimal spelling denotes, or null when converting it loses digits. */
+export function recordedJsonNumber(source: string): number | null {
   const value = Number(source);
   if (isSafeNumber(source)) return value;
-  // lossless-json rejects every unsafe integer-valued float. Exact
-  // decimal spellings still carry a reported number alongside their literal.
-  return Number.isFinite(value) &&
+  // lossless-json calls every integer-valued spelling past the safe range
+  // unsafe; a non-integer spelling of such a value is still exact when it
+  // compares equal to the converted number.
+  const exact =
     Number.isInteger(value) &&
     !isInteger(source) &&
-    compareNumber(source, String(value)) === 0
-    ? value
-    : null;
-};
+    compareNumber(source, String(value)) === 0;
+  return exact ? value : null;
+}
 
-/** Both the recorded spelling and the one JSON writes must remain representable. */
-export const isExactJsonNumber = (
+/** Whether both the recorded spelling and the one JSON writes back are exact. */
+export function isExactJsonNumber(
   value: number,
   source: string | undefined,
-): boolean => {
-  if (
-    source === undefined ||
-    Object.is(value, -0) ||
-    recordedJsonNumber(source) === null
-  )
-    return false;
-  const serialized = String(value);
-  return source === serialized || recordedJsonNumber(serialized) !== null;
-};
+): boolean {
+  if (source === undefined || Object.is(value, -0)) return false;
+  if (recordedJsonNumber(source) === null) return false;
+  const written = String(value);
+  return written === source || recordedJsonNumber(written) !== null;
+}
 
-/** Parse JSON text whose every number survives native conversion exactly; undefined otherwise. */
-export const parseExactJson = (text: string): JsonValue | undefined => {
+export function parseExactJson(text: string): JsonValue | undefined {
   const parsed = safeParseJson(text, (_key, value, context) => {
-    // The native parser supplies each primitive's original spelling. Share
-    // HAR's exact-number policy rather than accepting an already-rounded ID.
     if (typeof value === "number" && !isExactJsonNumber(value, context?.source))
       throw new RangeError("JSON numeric conversion would lose recorded data");
     return value;
   });
   if (!parsed.ok) return undefined;
-  const value = ownedJsonValueSchema.safeParse(parsed.value);
-  return value.success ? value.data : undefined;
-};
+  const owned = ownedJsonValueSchema.safeParse(parsed.value);
+  return owned.success ? owned.data : undefined;
+}

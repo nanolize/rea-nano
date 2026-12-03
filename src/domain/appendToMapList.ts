@@ -1,10 +1,10 @@
-/** Append in observation order, keeping the array held by existing readers. */
-export const appendToMapList = <Key, Value>(
+/** Appends in place, so readers holding the key's array see the new value. */
+export function appendToMapList<Key, Value>(
   map: Map<Key, Value[]>,
   key: NoInfer<Key>,
   value: NoInfer<Value>,
-): void => {
-  const values = map.get(key);
-  if (values === undefined) map.set(key, [value]);
-  else values.push(value);
-};
+): void {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+}

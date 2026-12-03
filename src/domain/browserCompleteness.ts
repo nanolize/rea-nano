@@ -2,8 +2,7 @@ import { z } from "zod";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
-/** Stable browser sections used by coverage and omission accounting. */
-const browserSectionSchema = z.enum([
+const sectionSchema = z.enum([
   "frames",
   "dom",
   "accessibility",
@@ -27,122 +26,111 @@ const browserSectionSchema = z.enum([
   "source_maps",
   "timeline",
 ]);
-export type BrowserSection = z.infer<typeof browserSectionSchema>;
+type Section = z.infer<typeof sectionSchema>;
 
-/** Why an eligible browser observation was not retained. */
-const browserExclusionReasonSchema = z.enum([
-  "disallowed_origin",
-  "unsupported_url",
-  "unattributed_origin",
-  "not_approved",
-  "out_of_target_scope",
-  "unattributed_target",
-  // Accepted for previously retained captures; new producers use unattributed_target.
-  "unknown_target_relationship",
-  "provider_unavailable",
-  "invalid_protocol_value",
-  "resource_budget_exhausted",
-]);
-export type BrowserExclusionReason = z.infer<
-  typeof browserExclusionReasonSchema
->;
-
-export const browserExclusionSchema = z.object({
-  section: browserSectionSchema,
-  reason: browserExclusionReasonSchema,
+const exclusionSchema = z.object({
+  section: sectionSchema,
+  reason: z.enum([
+    "disallowed_origin",
+    "unsupported_url",
+    "unattributed_origin",
+    "not_approved",
+    "out_of_target_scope",
+    "unattributed_target",
+    // Read from earlier captures only; producers now report unattributed_target.
+    "unknown_target_relationship",
+    "provider_unavailable",
+    "invalid_protocol_value",
+    "resource_budget_exhausted",
+  ]),
   count: z.int().min(0).nullable(),
 });
-export type BrowserExclusion = z.infer<typeof browserExclusionSchema>;
+type Exclusion = z.infer<typeof exclusionSchema>;
 
-const browserDroppedEventsSchema = z.object({
-  scripts: z.int().min(0),
-  network_requests: z.int().min(0),
-  console_events: z.int().min(0),
-  websocket_connections: z.int().min(0),
-  websocket_frames: z.int().min(0),
-  webmcp_tools: z.int().min(0),
-  timeline_events: z.int().min(0),
-  total: z.int().min(0),
+const eventCount = z.int().min(0);
+const droppedEventsSchema = z.object({
+  scripts: eventCount,
+  network_requests: eventCount,
+  console_events: eventCount,
+  websocket_connections: eventCount,
+  websocket_frames: eventCount,
+  webmcp_tools: eventCount,
+  timeline_events: eventCount,
+  total: eventCount,
 });
-export type BrowserDroppedEvents = z.infer<typeof browserDroppedEventsSchema>;
-export type BrowserDroppedEventKind = Exclude<
-  keyof BrowserDroppedEvents,
-  "total"
->;
+type DroppedEvents = z.infer<typeof droppedEventsSchema>;
+export type BrowserDroppedEventKind = Exclude<keyof DroppedEvents, "total">;
 
-const browserCompletenessConditionSchema = z.enum([
+const conditionSchema = z.enum([
   "complete_within_window",
   "policy_filtered",
   "attach_limited",
   "truncated",
 ]);
 
-/** Explicit, non-lossy coverage semantics for a bounded browser observation. */
+/** What a bounded browser observation covers and what it left out. */
 export const browserCompletenessSchema = z.object({
-  status: browserCompletenessConditionSchema,
-  conditions: z.array(browserCompletenessConditionSchema).min(1).max(3),
-  policy_filtered_sections: z.array(browserSectionSchema),
-  attach_limited_sections: z.array(browserSectionSchema),
-  truncated_sections: z.array(browserSectionSchema),
-  unavailable_sections: z.array(browserSectionSchema),
-  excluded: z.array(browserExclusionSchema),
-  dropped_events: browserDroppedEventsSchema,
+  status: conditionSchema,
+  conditions: z.array(conditionSchema).min(1).max(3),
+  policy_filtered_sections: z.array(sectionSchema),
+  attach_limited_sections: z.array(sectionSchema),
+  truncated_sections: z.array(sectionSchema),
+  unavailable_sections: z.array(sectionSchema),
+  excluded: z.array(exclusionSchema),
+  dropped_events: droppedEventsSchema,
 });
-export type BrowserCompleteness = z.infer<typeof browserCompletenessSchema>;
 
-/** Build canonical completeness output from one adapter-owned capture ledger. */
+/**
+ * Canonical completeness for one capture: sections sorted, exclusions ordered
+ * by section then reason, and one status. Truncation outranks policy
+ * filtering, which outranks an attach limit.
+ */
 export const classifyBrowserCompleteness = (input: {
-  readonly policyFilteredSections: ReadonlySet<BrowserSection>;
-  readonly attachLimitedSections: ReadonlySet<BrowserSection>;
-  readonly truncatedSections: ReadonlySet<BrowserSection>;
-  readonly unavailableSections: ReadonlySet<BrowserSection>;
-  readonly excluded: readonly BrowserExclusion[];
-  readonly droppedEvents: Omit<BrowserDroppedEvents, "total">;
-}): BrowserCompleteness => {
-  const policyFiltered = input.policyFilteredSections.size > 0;
-  const truncated =
-    input.truncatedSections.size > 0 ||
-    Object.values(input.droppedEvents).some((count) => count > 0);
-  const attachLimited =
-    input.attachLimitedSections.size > 0 || input.unavailableSections.size > 0;
-  const status = truncated
-    ? "truncated"
-    : policyFiltered
-      ? "policy_filtered"
-      : attachLimited
-        ? "attach_limited"
-        : "complete_within_window";
-  const conditions = [
-    ...(attachLimited ? (["attach_limited"] as const) : []),
-    ...(policyFiltered ? (["policy_filtered"] as const) : []),
-    ...(truncated ? (["truncated"] as const) : []),
-  ];
-  const droppedTotal = Object.values(input.droppedEvents).reduce(
-    (sum, count) => sum + count,
-    0,
-  );
+  readonly policyFilteredSections: ReadonlySet<Section>;
+  readonly attachLimitedSections: ReadonlySet<Section>;
+  readonly truncatedSections: ReadonlySet<Section>;
+  readonly unavailableSections: ReadonlySet<Section>;
+  readonly excluded: readonly Exclusion[];
+  readonly droppedEvents: Omit<DroppedEvents, "total">;
+}): z.infer<typeof browserCompletenessSchema> => {
+  const dropped = Object.values(input.droppedEvents);
+  // Listed in the order conditions are reported.
+  const conditions = (
+    [
+      [
+        "attach_limited",
+        input.attachLimitedSections.size + input.unavailableSections.size > 0,
+      ],
+      ["policy_filtered", input.policyFilteredSections.size > 0],
+      [
+        "truncated",
+        input.truncatedSections.size > 0 || dropped.some((lost) => lost > 0),
+      ],
+    ] as const
+  ).flatMap(([condition, met]) => (met ? [condition] : []));
+  const sorted = (sections: ReadonlySet<Section>): Section[] =>
+    [...sections].sort();
   return browserCompletenessSchema.parse({
-    status,
+    status:
+      (["truncated", "policy_filtered"] as const).find((condition) =>
+        conditions.includes(condition),
+      ) ??
+      conditions[0] ??
+      "complete_within_window",
     conditions:
       conditions.length === 0 ? ["complete_within_window"] : conditions,
-    policy_filtered_sections: sortedSections(input.policyFilteredSections),
-    attach_limited_sections: sortedSections(input.attachLimitedSections),
-    truncated_sections: sortedSections(input.truncatedSections),
-    unavailable_sections: sortedSections(input.unavailableSections),
-    excluded: canonicalExclusions(input.excluded),
-    dropped_events: { ...input.droppedEvents, total: droppedTotal },
+    policy_filtered_sections: sorted(input.policyFilteredSections),
+    attach_limited_sections: sorted(input.attachLimitedSections),
+    truncated_sections: sorted(input.truncatedSections),
+    unavailable_sections: sorted(input.unavailableSections),
+    excluded: [...input.excluded].sort(
+      (left, right) =>
+        compareUnicodeCodePoints(left.section, right.section) ||
+        compareUnicodeCodePoints(left.reason, right.reason),
+    ),
+    dropped_events: {
+      ...input.droppedEvents,
+      total: dropped.reduce((sum, lost) => sum + lost, 0),
+    },
   });
 };
-
-const sortedSections = (
-  sections: ReadonlySet<BrowserSection>,
-): BrowserSection[] => [...sections].sort();
-
-const canonicalExclusions = (
-  exclusions: readonly BrowserExclusion[],
-): BrowserExclusion[] =>
-  [...exclusions].sort(
-    (left, right) =>
-      compareUnicodeCodePoints(left.section, right.section) ||
-      compareUnicodeCodePoints(left.reason, right.reason),
-  );

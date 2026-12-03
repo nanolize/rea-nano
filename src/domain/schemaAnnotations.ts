@@ -1,102 +1,68 @@
 import { z } from "zod";
 
-// Typed presentation annotations on canonical Zod schemas. The advertised
-// schema presenter reads them by schema identity; they never enter the
-// canonical JSON Schema, so runtime validation and every other projection of
-// the schema are unchanged.
-
-/** Presentation facts a canonical schema declares for its advertised form. */
+/**
+ * Presentation facts read by the advertised-schema presenter by schema
+ * identity. They never enter the canonical JSON Schema or runtime validation.
+ */
 export interface SchemaAnnotations {
-  /**
-   * Present this two-object root union as one object whose `if`/`then`/`else`
-   * selects the alternative by this property's literal value.
-   */
+  /** Present a two-object root union as one object selected by this property's literal value. */
   readonly rootDiscriminator?: string;
-  /**
-   * This object is a complete producer result the caller passes back
-   * unchanged. Its advertised form omits the repeated result fields and keeps
-   * only its description plus that instruction; runtime validation still
-   * parses the complete canonical observation.
-   */
+  /** A complete producer result passed back unchanged: advertise only its description. */
   readonly completeObservation?: true;
-  /**
-   * How a pattern-only JSON Schema declaration relates to the runtime
-   * predicate it stands for: `exact` accepts the same strings, `wider` also
-   * admits strings the predicate rejects. Declaration checks compare the
-   * accepted sets accordingly.
-   */
+  /** Whether a pattern-only declaration accepts exactly, or more than, its runtime predicate. */
   readonly patternDeclaration?: "exact" | "wider";
-  /**
-   * Every alternative of this union is an object, so its advertised output
-   * root also declares `type: "object"` for MCP codecs that read only the
-   * root type.
-   */
+  /** Every union alternative is an object, so the advertised root declares `type: "object"`. */
   readonly objectRoot?: true;
 }
 
-const annotations = z.registry<SchemaAnnotations>();
+const registry = z.registry<SchemaAnnotations>();
 
-/** The annotations declared on this schema or the schema it was cloned from. */
-export const schemaAnnotations = (
+function annotate<Schema extends z.core.$ZodType>(
+  schema: Schema,
+  facts: SchemaAnnotations,
+): Schema {
+  registry.add(schema, { ...registry.get(schema), ...facts });
+  return schema;
+}
+
+export function schemaAnnotations(
   schema: z.core.$ZodType,
-): SchemaAnnotations | undefined => annotations.get(schema);
+): SchemaAnnotations | undefined {
+  return registry.get(schema);
+}
 
 type ObjectAlternatives = readonly [z.core.$ZodObject, z.core.$ZodObject];
 
-/**
- * Advertise a root union of two strict objects as one object keyed on
- * `discriminator`: the alternative requiring it, otherwise the other one.
- */
-export const presentRootDiscriminator = <
+export function presentRootDiscriminator<
   Schema extends z.ZodUnion<ObjectAlternatives>,
->(
-  schema: Schema,
-  discriminator: keyof z.input<Schema> & string,
-): Schema => {
-  annotations.add(schema, {
-    ...annotations.get(schema),
-    rootDiscriminator: discriminator,
-  });
-  return schema;
-};
+>(schema: Schema, discriminator: keyof z.input<Schema> & string): Schema {
+  return annotate(schema, { rootDiscriminator: discriminator });
+}
 
-/**
- * Advertise a copy of `schema` as a complete producer result to pass back
- * unchanged. The shared result schema itself keeps its full advertised form
- * wherever else it appears, such as the producer's output schema.
- */
-export const presentCompleteObservation = <Schema extends z.ZodType>(
+/** Annotates a clone, so `schema` keeps its full advertised form elsewhere. */
+export function presentCompleteObservation<Schema extends z.ZodType>(
   schema: Schema,
-): Schema => {
-  // The clone inherits the source's annotations and description.
-  const annotated = schema.clone();
-  annotations.add(annotated, { completeObservation: true });
-  return annotated;
-};
+): Schema {
+  const copy = schema.clone();
+  registry.add(copy, { completeObservation: true });
+  return copy;
+}
 
-/**
- * Record how `schema`'s pattern-only declaration relates to its runtime
- * predicate. `schemaConstraints.ts` owns the declaration itself.
- */
-export const annotatePatternDeclaration = <Schema extends z.ZodType>(
+export function annotatePatternDeclaration<Schema extends z.ZodType>(
   schema: Schema,
   relation: "exact" | "wider",
-): Schema => {
-  annotations.add(schema, {
-    ...annotations.get(schema),
-    patternDeclaration: relation,
-  });
-  return schema;
-};
+): Schema {
+  return annotate(schema, { patternDeclaration: relation });
+}
 
 type ObjectUnion =
   | z.ZodUnion<readonly z.core.$ZodObject[]>
   | z.ZodDiscriminatedUnion<readonly z.core.$ZodObject[]>;
 
-/** Advertise an output union of objects with an object root type. */
-export const presentObjectRoot = <Schema extends ObjectUnion>(
+export function presentObjectRoot<Schema extends ObjectUnion>(
   schema: Schema,
-): Schema => {
-  annotations.add(schema, { ...annotations.get(schema), objectRoot: true });
+): Schema {
+  // A union-constrained Schema fails zod's `this`-typed constraint in `annotate`, whose result then widens to $ZodType.
+  annotate(schema, { objectRoot: true });
   return schema;
-};
+}
