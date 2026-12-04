@@ -1,13 +1,13 @@
 # rea-nano
 
-[![nanolized by nanolize](https://img.shields.io/badge/nanolized_by-nanolize-76B900?style=flat&labelColor=050607)](https://nanolize.github.io/nanolize-project-page/)
+[![nanolized by nanolize](https://img.shields.io/badge/nanolized_by-nanolize-76B900?style=flat&labelColor=050607)](https://nvlabs.github.io/nanolize/)
 [![Upstream](https://img.shields.io/badge/upstream-morluto%2Frea%40427c6601-050607?style=flat&labelColor=16181B)](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74)
 [![Source Tokens](https://img.shields.io/badge/source_tokens-%E2%88%9299.2%25-76B900?style=flat&labelColor=050607)](#2-size--scope-breakdown)
 [![Behavior Checks](https://img.shields.io/badge/behavior_checks-8%2F8_pass-76B900?style=flat&labelColor=050607)](#3-verification--benchmarks)
 [![License](https://img.shields.io/badge/license-MIT-4C7614?style=flat&labelColor=050607)](LICENSE)
-[![Verification Demo](https://img.shields.io/badge/demo-verification_report-76B900?style=flat&labelColor=050607)](https://nanolize.github.io/nanolize-project-page/results/rea/)
+[![Verification Demo](https://img.shields.io/badge/demo-verification_report-76B900?style=flat&labelColor=050607)](https://nvlabs.github.io/nanolize/results/rea/)
 
-A [*nanolize*](https://nanolize.github.io/nanolize-project-page/) rewrite of [`morluto/rea`](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74) at commit `427c6601` — **99.2% fewer source tokens** excluding files kept verbatim (`7,850,504 → 66,133` tokens; **−23.7%** within the `72` rewritten `src/domain/` and `src/kernel/` modules alone), preserving `102` supporting source modules verbatim and passing all **8 / 8 frozen behavior check groups**.
+A [*nanolize*](https://nvlabs.github.io/nanolize/) rewrite of [`morluto/rea`](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74) at commit `427c6601` — **99.2% fewer source tokens** excluding files kept verbatim (`7,850,504 → 66,133` tokens; **−23.7%** within the `72` rewritten `src/domain/` and `src/kernel/` modules alone), preserving `102` supporting source modules verbatim and passing all **8 / 8 frozen behavior check groups**.
 
 > The original upstream README is preserved in [`README.md`](README.md). To inspect the exact rewrite diff against the upstream snapshot, run `git diff 1b632ed3 7536f1df` (the upstream snapshot and the rewrite, the first two commits of this repository).
 
@@ -28,7 +28,7 @@ A [*nanolize*](https://nanolize.github.io/nanolize-project-page/) rewrite of [`m
 | **Unselected Subsystems Dropped** | `3,855` non-test source files (`971,136` lines · `7,763,837` tokens) |
 | **Behavior Checks** | **8 / 8 passed** (frozen behavior check groups verified on original before rewrite) |
 | **Run Cost & Wall Time** | `$214.67` · `6h 3min` |
-| **Interactive Demo** | [nanolize.github.io/nanolize-project-page/results/rea/](https://nanolize.github.io/nanolize-project-page/results/rea/) |
+| **Interactive Demo** | [nvlabs.github.io/nanolize/results/rea/](https://nvlabs.github.io/nanolize/results/rea/) |
 
 ---
 
@@ -70,7 +70,7 @@ Measured across non-test source files using *nanolize*'s `cl100k_base` source-to
 
 ### 3.2 Project-Page Demo
 
-The interactive report at [nanolize.github.io/nanolize-project-page/results/rea/](https://nanolize.github.io/nanolize-project-page/results/rea/) reports the headline `−99.2%` / `8 / 8` metrics for this rewrite alongside measurements made after delivery on the code of this repository against base commit `427c6601`: the `16` header-reading functions both trees have (ELF fixed header and program headers, DOS MZ, PE COFF record and optional header) give the same answers for `26 / 26` released executables (ELF across x86_64/arm64/arm/x86/MIPS/PowerPC/RISC-V/s390x, PE, and DOS MZ; the 3 Mach-O and universal binaries are refused the same way by both, since no function here reads Mach-O) and for `26 / 26` damaged inputs; an in-browser comparison runs those functions on each tree's own modules; and the `70` test files of `src/domain/` and `src/kernel/` that start in this repository give the original's result on all `961` cases.
+The interactive report at [nvlabs.github.io/nanolize/results/rea/](https://nvlabs.github.io/nanolize/results/rea/) reports the headline `−99.2%` / `8 / 8` metrics for this rewrite alongside measurements made after delivery on the code of this repository against base commit `427c6601`: the `16` header-reading functions both trees have (ELF fixed header and program headers, DOS MZ, PE COFF record and optional header) give the same answers for `26 / 26` released executables (ELF across x86_64/arm64/arm/x86/MIPS/PowerPC/RISC-V/s390x, PE, and DOS MZ; the 3 Mach-O and universal binaries are refused the same way by both, since no function here reads Mach-O) and for `26 / 26` damaged inputs; an in-browser comparison runs those functions on each tree's own modules; and the `70` test files of `src/domain/` and `src/kernel/` that start in this repository give the original's result on all `961` cases.
 
 ---
 
@@ -145,9 +145,9 @@ npx vitest run src/domain/elfFixedHeader.test.ts   src/domain/peOptionalHeader.t
 
 ## 7. About *nanolize*, License & Citation
 
-[*nanolize*](https://nanolize.github.io/nanolize-project-page/) rewrites a repository from scratch into a nano one — cutting code tokens while preserving selected behaviors under frozen verification.
+[*nanolize*](https://nvlabs.github.io/nanolize/) rewrites a repository from scratch into a nano one — cutting code tokens while preserving selected behaviors under frozen verification.
 
-- **Project Page**: [nanolize.github.io/nanolize-project-page/](https://nanolize.github.io/nanolize-project-page/)
+- **Project Page**: [nvlabs.github.io/nanolize/](https://nvlabs.github.io/nanolize/)
 - **Documentation**: [ggeeyyi.github.io/nanolize-docs/](https://ggeeyyi.github.io/nanolize-docs/)
 - **Organization**: [github.com/nanolize](https://github.com/nanolize)
 
