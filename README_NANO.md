@@ -9,7 +9,7 @@
 
 A [*nanolize*](https://nanolize.github.io/nanolize-project-page/) rewrite of [`morluto/rea`](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74) at commit `427c6601` — **96.9% fewer source tokens** across the repository (non-test source lines reduced **−96.5%** from `987,257 → 34,312`), rewriting **72 core TypeScript modules** in `src/domain/` and `src/kernel/` while preserving `112` supporting source modules verbatim and passing all **8 / 8 frozen behavior check groups**.
 
-> The original upstream README is preserved in [`README.md`](README.md). To inspect the exact rewrite diff against the upstream snapshot, run `git diff HEAD~1 HEAD`.
+> The original upstream README is preserved in [`README.md`](README.md). To inspect the exact rewrite diff against the upstream snapshot, run `git diff 1b632ed3 7536f1df` (the upstream snapshot and the rewrite, the first two commits of this repository).
 
 ---
 
@@ -67,9 +67,9 @@ Measured across non-test source files (TypeScript, JavaScript, Python; excluding
 | **Source token reduction** | **−96.9%** | Combined source-token reduction (kept-verbatim files counted on both sides; non-test source lines `−96.5%`) |
 | **Run cost & wall time** | `$214.67` · `6h 3min` | End-to-end *nanolize* rewrite run |
 
-### 3.2 Companion Project-Page Demo
+### 3.2 Project-Page Demo
 
-The interactive report at [nanolize.github.io/nanolize-project-page/results/rea/](https://nanolize.github.io/nanolize-project-page/results/rea/) reports the headline `−96.9%` / `8 / 8` metrics for this rewrite alongside an interactive browser comparison and independent 26-executable verification study (ELF across x86_64/arm64/arm/x86/MIPS/PowerPC/RISC-V/s390x, PE, DOS MZ, Mach-O, and universal binaries plus 26 damaged headers) from a companion single-capability header-reader run on the same base commit `427c6601`.
+The interactive report at [nanolize.github.io/nanolize-project-page/results/rea/](https://nanolize.github.io/nanolize-project-page/results/rea/) reports the headline `−96.9%` / `8 / 8` metrics for this rewrite alongside measurements made after delivery on the code of this repository against base commit `427c6601`: the `16` header-reading functions both trees have (ELF fixed header and program headers, DOS MZ, PE COFF record and optional header) give the same answers for `26 / 26` released executables (ELF across x86_64/arm64/arm/x86/MIPS/PowerPC/RISC-V/s390x, PE, and DOS MZ; the 3 Mach-O and universal binaries are refused the same way by both, since no function here reads Mach-O) and for `26 / 26` damaged inputs; an in-browser comparison runs those functions on each tree's own modules; and the `70` test files of `src/domain/` and `src/kernel/` that start in this repository give the original's result on all `961` cases.
 
 ---
 
@@ -138,7 +138,7 @@ npx vitest run src/domain/elfFixedHeader.test.ts   src/domain/peOptionalHeader.t
 - **Core domain & kernel rewritten (`72` files)**: `src/domain/` (`64` files) and `src/kernel/` (`8` files) were rewritten from `10,416 → 8,141` lines (**−21.8%**).
 - **Unselected capabilities removed (`4,568` files total across code, scripts, docs, and configs)**: Non-core `src/cli/`, `src/composition/`, `src/application/` implementation files, `src/server/`, `src/ports/`, `src/contracts/`, `src/ghidra/`, `src/native/`, `src/browser/`, `docs/`, `website/`, `.github/`, and agent plugin bundles were dropped.
 - **Preserved documentation**: Upstream [`README.md`](README.md) is kept at the repository root with a top notice linking here (and links to removed docs/assets pointed at commit `427c6601`), and [`LICENSE`](LICENSE) is preserved verbatim.
-- **Inspecting exact changes**: Commit 1 (`HEAD~1`) is the unmodified upstream snapshot at `427c6601`; Commit 2 (`HEAD`) applies the nanolized rewrite and documentation.
+- **Inspecting exact changes**: Commit 1 (`1b632ed3`) is the unmodified upstream snapshot at `427c6601`; Commit 2 (`7536f1df`) applies the nanolized rewrite and documentation. Later commits change this document only.
 
 ---
 
