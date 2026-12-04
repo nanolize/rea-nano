@@ -1,6 +1,6 @@
 > [!IMPORTANT]
 > **This repository is a [*nanolized*](https://nanolize.github.io/nanolize-project-page/) rewrite of [`morluto/rea`](https://github.com/morluto/rea/tree/427c66018e54012ab4d9705bdfaa3317ade48b74)** (`427c6601`).
-> **−96.9% source tokens** (selected core domain & kernel rewrite; `987,257 → 34,312` non-test source lines) · **72 core files rewritten** (`src/domain/`, `src/kernel/`) · **8 / 8 frozen behavior checks pass**
+> **−99.2% source tokens** excluding files kept verbatim (`7,850,504 → 66,133` tokens; **−23.7%** within the `72` rewritten `src/domain/` & `src/kernel/` modules) · **8 / 8 frozen behavior checks pass**
 >
 > 👉 **Read [`README_NANO.md`](README_NANO.md)** for full nanolization metrics, verification evidence, differences from upstream, and known gaps, or view the **[interactive verification demo](https://nanolize.github.io/nanolize-project-page/results/rea/)**.
 > The original upstream README is preserved below (with links to removed docs/assets pointed at commit `427c6601`).
